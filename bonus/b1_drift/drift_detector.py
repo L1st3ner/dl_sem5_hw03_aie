@@ -100,7 +100,37 @@ class DriftDetector:
                 ``window_size`` сэмплов, или для адаптивного порога
                 нужно ``>= 2 * window_size`` сэмплов.
         """
-        pass
+        if reference.dim() != 2:
+            raise ValueError(f"reference must be 2D, got shape {tuple(reference.shape)}")
+        if reference.size(0) < self.window_size:
+            raise ValueError(
+                f"reference has {reference.size(0)} samples, need >= window_size={self.window_size}"
+            )
+        if self.threshold is not None:
+            threshold = float(self.threshold)
+        else:
+            n_windows = reference.size(0) // self.window_size
+            if n_windows < 2:
+                raise ValueError(
+                    f"adaptive threshold needs >= {2 * self.window_size} reference samples, "
+                    f"got {reference.size(0)}"
+                )
+            windows = [
+                reference[i * self.window_size : (i + 1) * self.window_size]
+                for i in range(n_windows)
+            ]
+            dists = torch.tensor(
+                [
+                    self._compute_distance(windows[i], windows[j])
+                    for i in range(n_windows)
+                    for j in range(i + 1, n_windows)
+                ],
+                dtype=torch.float64,
+            )
+            std = dists.std(unbiased=False).item() if dists.numel() > 1 else 0.0
+            threshold = dists.mean().item() + 3.0 * std
+        self._reference = reference
+        self._fitted_threshold = threshold
 
     # ------------------------------------------------------------------
     # Задание B1.3b — detect
@@ -136,4 +166,25 @@ class DriftDetector:
             ValueError: Если ``stream`` не 2D или размерности
                 не совпадают с референсом.
         """
-        pass
+        if self._reference is None or self._fitted_threshold is None:
+            raise RuntimeError("DriftDetector is not fitted. Call fit() first.")
+        if stream.dim() != 2:
+            raise ValueError(f"stream must be 2D, got shape {tuple(stream.shape)}")
+        if stream.size(1) != self._reference.size(1):
+            raise ValueError(
+                f"stream dim {stream.size(1)} != reference dim {self._reference.size(1)}"
+            )
+        distances: list[float] = []
+        drift_index: int | None = None
+        for start in range(0, stream.size(0) - self.window_size + 1, self.step):
+            window = stream[start : start + self.window_size]
+            distance = self._compute_distance(window, self._reference)
+            distances.append(distance)
+            if drift_index is None and distance > self._fitted_threshold:
+                drift_index = start
+        return {
+            "drift_detected": drift_index is not None,
+            "drift_index": drift_index,
+            "distances": distances,
+            "threshold": self._fitted_threshold,
+        }
