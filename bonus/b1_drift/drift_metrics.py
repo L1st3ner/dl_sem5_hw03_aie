@@ -43,6 +43,15 @@ def _pairwise_squared_distances(a: torch.Tensor, b: torch.Tensor) -> torch.Tenso
 # Задание B1.1a. MMD с RBF-ядром
 # ======================================================================
 
+def _validate_samples(X: torch.Tensor, Y: torch.Tensor) -> None:
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError(f"Expected two 2D samples, got {X.shape} and {Y.shape}")
+    if X.size(1) != Y.size(1):
+        raise ValueError(f"Feature dimensions differ: {X.size(1)} and {Y.size(1)}")
+    if X.size(0) == 0 or Y.size(0) == 0:
+        raise ValueError("Both samples must contain at least one row")
+
+
 def mmd_rbf(
     X: torch.Tensor,
     Y: torch.Tensor,
@@ -75,7 +84,20 @@ def mmd_rbf(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    _validate_samples(X, Y)
+    if gamma is None:
+        combined = torch.cat((X, Y), dim=0)
+        distances = _pairwise_squared_distances(combined, combined)
+        rows, cols = torch.triu_indices(
+            combined.size(0), combined.size(0), offset=1, device=X.device
+        )
+        median = distances[rows, cols].median().item()
+        gamma = 1.0 / (2.0 * median) if median > 0 else 1.0
+
+    k_xx = (-gamma * _pairwise_squared_distances(X, X)).exp().mean()
+    k_xy = (-gamma * _pairwise_squared_distances(X, Y)).exp().mean()
+    k_yy = (-gamma * _pairwise_squared_distances(Y, Y)).exp().mean()
+    return (k_xx - 2.0 * k_xy + k_yy).clamp_min(0.0)
 
 
 # ======================================================================
@@ -103,7 +125,9 @@ def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    _validate_samples(X, Y)
+    mu_x, mu_y = X.mean(dim=0), Y.mean(dim=0)
+    return (1.0 - F.cosine_similarity(mu_x, mu_y, dim=0, eps=1e-12)).clamp(0.0, 2.0)
 
 
 # ======================================================================
@@ -146,7 +170,26 @@ def sliced_wasserstein_distance(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             выборка пуста или ``n_projections < 1``.
     """
-    pass
+    _validate_samples(X, Y)
+    if n_projections < 1:
+        raise ValueError(f"n_projections must be positive, got {n_projections}")
+
+    generator = None if seed is None else torch.Generator(device=X.device).manual_seed(int(seed))
+    directions = torch.randn(
+        n_projections, X.size(1), generator=generator, device=X.device, dtype=X.dtype
+    )
+    directions = directions / directions.norm(dim=1, keepdim=True).clamp_min(1e-12)
+    projections_x = (X @ directions.T).sort(dim=0).values
+    projections_y = (Y @ directions.T).sort(dim=0).values
+
+    if X.size(0) != Y.size(0):
+        grid = torch.linspace(
+            0.0, 1.0, steps=max(X.size(0), Y.size(0)), device=X.device, dtype=X.dtype
+        )
+        projections_x = _quantile_resample(projections_x, grid)
+        projections_y = _quantile_resample(projections_y, grid)
+
+    return (projections_x - projections_y).abs().mean()
 
 
 def _quantile_resample(
