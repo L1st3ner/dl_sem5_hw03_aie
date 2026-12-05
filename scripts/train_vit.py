@@ -127,7 +127,22 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    head = model.head
+    if not isinstance(head, nn.Linear):
+        raise TypeError(f"Expected nn.Linear classification head, got {type(head).__name__}")
+    model.head = nn.Linear(head.in_features, num_classes)
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            if not name.startswith("head."):
+                param.requires_grad = False
+
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    pct = 100.0 * trainable / total if total else 0.0
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({pct:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +217,36 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    train_ds = HFImageDataset(hf_dataset["train"], transform=train_transform)
+    val_ds = HFImageDataset(hf_dataset["validation"], transform=eval_transform)
+    test_ds = HFImageDataset(hf_dataset["test"], transform=eval_transform)
+
+    pin_memory = torch.cuda.is_available()
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        test_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +380,51 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(
+        [p for p in model.parameters() if p.requires_grad],
+        lr=lr,
+        weight_decay=0.01,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history: dict[str, list[float]] = {
+        "train_loss": [],
+        "val_loss": [],
+        "val_acc": [],
+    }
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        seen = 0
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+            batch = images.size(0)
+            running_loss += loss.item() * batch
+            seen += batch
+
+        scheduler.step()
+        train_loss = running_loss / seen
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+        print(
+            f"Epoch {epoch:02d}/{epochs} | "
+            f"train_loss={train_loss:.4f} | "
+            f"val_loss={val_loss:.4f} | val_acc={val_acc:.4f}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -400,9 +488,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--img-size", type=int, default=224)
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument(
-        "--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu"
-    )
+    if torch.cuda.is_available():
+        default_device = "cuda"
+    elif torch.backends.mps.is_available():
+        default_device = "mps"
+    else:
+        default_device = "cpu"
+    parser.add_argument("--device", type=str, default=default_device)
     parser.add_argument("--unfreeze-backbone", action="store_true", default=False,
                         help="Train full model instead of head only.")
     return parser.parse_args()
