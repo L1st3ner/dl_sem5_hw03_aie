@@ -13,7 +13,7 @@
 |------|---------------------------|-------------------|
 | `stream_generator.py` | Весь файл | — |
 | `drift_metrics.py` | `_pairwise_squared_distances`, `_quantile_resample` | `mmd_rbf`, `cosine_centroid_distance`, `sliced_wasserstein_distance` |
-| `embedding_extractor.py` | — | `extract_embeddings` |
+| `embeddings_extractor.py` | — | `extract_embeddings` |
 | `drift_detector.py` | `DriftDetector.__init__`, `DriftDetector._compute_distance` | `DriftDetector.fit`, `DriftDetector.detect` |
 
 > **Примечание:** Данный вариант не требует обучения на GPU и генерации артефактов в `results/` — проверка выполняется полностью автотестами. Для локальной отладки используйте готовый генератор `SyntheticDriftStream` из `bonus/b1_drift/stream_generator.py`.
