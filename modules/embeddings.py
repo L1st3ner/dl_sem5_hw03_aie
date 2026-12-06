@@ -44,7 +44,22 @@ def sinusoidal_positional_encoding(
     Raises:
         ValueError: Если ``max_len < 1`` или ``d_model < 1``.
     """
-    pass
+    if max_len < 1:
+        raise ValueError(f"max_len must be >= 1, got {max_len}")
+    if d_model < 1:
+        raise ValueError(f"d_model must be >= 1, got {d_model}")
+
+    # считаем в float64, чтобы углы при больших позициях не накапливали ошибку округления
+    positions = torch.arange(max_len, dtype=torch.float64).unsqueeze(1)
+    pair_indices = torch.arange(0, d_model, 2, dtype=torch.float64)
+    angles = positions / torch.pow(10000.0, pair_indices / d_model)
+
+    encoding = torch.zeros(max_len, d_model, dtype=torch.float64)
+    encoding[:, 0::2] = torch.sin(angles)
+    # при нечётном d_model косинусных столбцов на один меньше
+    encoding[:, 1::2] = torch.cos(angles[:, : d_model // 2])
+
+    return encoding.to(torch.float32)
 
 
 # ======================================================================
@@ -76,7 +91,17 @@ class LearnablePositionalEmbedding(nn.Module):
             max_len: Максимальная длина последовательности.
             d_model: Размерность эмбеддинга.
         """
-        pass
+        super().__init__()
+
+        if max_len < 1:
+            raise ValueError(f"max_len must be >= 1, got {max_len}")
+        if d_model < 1:
+            raise ValueError(f"d_model must be >= 1, got {d_model}")
+
+        self.max_len = max_len
+        self.d_model = d_model
+        self.embedding = nn.Parameter(torch.empty(max_len, d_model))
+        nn.init.normal_(self.embedding, mean=0.0, std=0.02)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Прибавляет позиционные эмбеддинги к входному тензору.
@@ -90,7 +115,11 @@ class LearnablePositionalEmbedding(nn.Module):
         Raises:
             ValueError: Если ``seq_len > max_len``.
         """
-        pass
+        seq_len = x.size(1)
+        if seq_len > self.max_len:
+            raise ValueError(f"seq_len ({seq_len}) exceeds max_len ({self.max_len})")
+
+        return x + self.embedding[:seq_len]
 
 
 # ======================================================================
@@ -120,7 +149,22 @@ def collate_fn(
     Raises:
         ValueError: Если ``sequences`` пуст.
     """
-    pass
+    if len(sequences) == 0:
+        raise ValueError("sequences must not be empty")
+
+    batch_size = len(sequences)
+    max_length = max(len(sequence) for sequence in sequences)
+
+    input_ids = torch.full((batch_size, max_length), pad_id, dtype=torch.long)
+    attention_mask = torch.zeros((batch_size, max_length), dtype=torch.bool)
+
+    for row, sequence in enumerate(sequences):
+        if len(sequence) == 0:
+            continue
+        input_ids[row, : len(sequence)] = torch.tensor(sequence, dtype=torch.long)
+        attention_mask[row, : len(sequence)] = True
+
+    return input_ids, attention_mask
 
 
 # ======================================================================
@@ -182,7 +226,31 @@ class TokenEmbeddingPipeline(nn.Module):
             ValueError: Если ``pos_encoding`` не входит в
                 ``_VALID_PE_TYPES``.
         """
-        pass
+        super().__init__()
+
+        if pos_encoding not in self._VALID_PE_TYPES:
+            raise ValueError(
+                f"pos_encoding must be one of {self._VALID_PE_TYPES}, got {pos_encoding!r}"
+            )
+
+        self.d_model = d_model
+        self.max_len = max_len
+        self.pos_encoding_type = pos_encoding
+
+        self.token_embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
+
+        if pos_encoding == "sinusoidal":
+            # фиксированная таблица: не обучается, но переезжает вместе с модулем на device
+            self.register_buffer(
+                "pos_encoding",
+                sinusoidal_positional_encoding(max_len, d_model),
+                persistent=False,
+            )
+        else:
+            self.pos_encoding = LearnablePositionalEmbedding(max_len, d_model)
+
+        self.norm = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
+        self.dropout = nn.Dropout(p=dropout)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Пропускает входные идентификаторы через эмбеддинг-пайплайн.
@@ -204,4 +272,16 @@ class TokenEmbeddingPipeline(nn.Module):
         Raises:
             ValueError: Если ``seq_len > max_len``.
         """
-        pass
+        seq_len = input_ids.size(1)
+        if seq_len > self.max_len:
+            raise ValueError(f"seq_len ({seq_len}) exceeds max_len ({self.max_len})")
+
+        x = self.token_embedding(input_ids) * math.sqrt(self.d_model)
+
+        if self.pos_encoding_type == "sinusoidal":
+            x = x + self.pos_encoding[:seq_len]
+        else:
+            x = self.pos_encoding(x)
+
+        x = self.norm(x)
+        return self.dropout(x)
