@@ -49,78 +49,67 @@ class BPETokenizer:
     # ------------------------------------------------------------------
 
     def fit(self, corpus: list[str], vocab_size: int) -> None:
-        """Обучает BPE-токенизатор на корпусе текстов.
+        if vocab_size < 1:
+            raise ValueError("vocab_size must be >= 1")
 
-        Алгоритм:
-            1. Подсчитать частоты слов в корпусе.
-            2. Инициализировать разбиение каждого слова на отдельные символы
-               (последний символ получает суффикс ``END_OF_WORD``).
-            3. Собрать начальный словарь из всех уникальных символьных токенов.
-            4. Повторять, пока ``len(vocab) < vocab_size``:
-               a. Подсчитать частоты всех пар соседних токенов.
-               b. Если частотных пар нет — завершить досрочно.
-               c. Найти наиболее частотную пару и слить её во всех разбиениях.
-               d. Добавить слитый токен в словарь (если его там ещё нет).
+        self._vocab = {}
+        self._merges = []
 
-        Args:
-            corpus: Список строк — обучающий корпус.
-            vocab_size: Целевой размер словаря.
+        word_freqs = self._build_word_freqs(corpus)
+        if not word_freqs:
+            return
 
-        Raises:
-            ValueError: Если ``vocab_size < 1``.
+        splits = self._init_splits(word_freqs)
+        self._vocab = self._base_vocab(splits)
 
-        Hint:
-            Используйте вспомогательные методы ``_build_word_freqs``,
-            ``_init_splits``, ``_base_vocab``, ``_compute_pair_freqs``
-            и ``_merge_pair``, которые уже реализованы ниже.
-        """
-        pass
+        while len(self._vocab) < vocab_size:
+            pair_freqs = self._compute_pair_freqs(splits, word_freqs)
+            if not pair_freqs:
+                break
+
+            # самая частотная пара; при равенстве - первая по порядку появления
+            best_pair = max(pair_freqs, key=lambda p: pair_freqs[p])
+            splits = self._merge_pair(best_pair, splits)
+            self._merges.append(best_pair)
+
+            merged_token = best_pair[0] + best_pair[1]
+            if merged_token not in self._vocab:
+                self._vocab[merged_token] = len(self._vocab)
 
     def encode(self, text: str) -> list[int]:
-        """Кодирует произвольную строку в последовательность токен-id.
+        self._check_fitted()
+        ids: list[int] = []
+        for word in text.strip().split():
+            for sub in self._tokenize_word(word):
+                if sub not in self._vocab:
+                    raise KeyError(f"Unknown token: {sub!r}")
+                ids.append(self._vocab[sub])
+        return ids
 
-        Каждое слово токенизируется независимо: разбивается на символы
-        (с ``END_OF_WORD`` на конце), затем к нему **последовательно**
-        применяются все сохранённые при обучении слияния в том же порядке.
-
-        Args:
-            text: Входная строка.
-
-        Returns:
-            Список целочисленных идентификаторов токенов.
-
-        Raises:
-            RuntimeError: Если токенизатор не обучен (``fit`` не вызван).
-            KeyError: Если подслово не найдено в словаре.
-        """
-        pass
 
     def decode(self, token_ids: list[int]) -> str:
-        """Декодирует последовательность токен-id обратно в строку.
+        self._check_fitted()
+        inv_vocab = {v: k for k, v in self._vocab.items()}
 
-        Токены, оканчивающиеся на ``END_OF_WORD``, сигнализируют о конце
-        слова: их содержимое (без маркера) конкатенируется с предыдущими
-        токенами текущего слова, после чего слово добавляется в результат.
-        Слова разделяются пробелами.
-
-        Args:
-            token_ids: Список идентификаторов токенов.
-
-        Returns:
-            Восстановленная строка. Для текстов из обучающего корпуса
-            ``decode(encode(text)) == text`` с точностью до нормализации
-            пробелов.
-
-        Raises:
-            RuntimeError: Если токенизатор не обучен.
-            KeyError: Если идентификатор не найден в словаре.
-        """
-        pass
+        words: list[str] = []
+        current = ""
+        for tid in token_ids:
+            if tid not in inv_vocab:
+                raise KeyError(f"Unknown token id: {tid}")
+            token = inv_vocab[tid]
+            if token.endswith(self.END_OF_WORD):
+                current += token[: -len(self.END_OF_WORD)]
+                words.append(current)
+                current = ""
+            else:
+                current += token
+        if current:
+            words.append(current)
+        return " ".join(words)
 
     @property
     def vocab(self) -> dict[str, int]:
-        """Возвращает копию текущего словаря ``{токен: id}``."""
-        pass
+        return dict(self._vocab)
 
     # ------------------------------------------------------------------
     # Private helpers — уже реализованы, используйте их в методах выше
@@ -277,82 +266,55 @@ class SmilesTokenizer:
     # ------------------------------------------------------------------
 
     def tokenize(self, smiles: str) -> list[str]:
-        """Разбивает SMILES-строку на список токенов согласно правилам.
-
-        Используйте класс-атрибут ``_SMILES_REGEX`` для разбиения.
-
-        Args:
-            smiles: SMILES-строка молекулы.
-
-        Returns:
-            Список строковых токенов.
-
-        Example::
-
-            >>> tok = SmilesTokenizer()
-            >>> tok.tokenize("CC(=O)[O-]")
-            ['C', 'C', '(', '=', 'O', ')', '[O-]']
-        """
-        pass
+        return self._SMILES_REGEX.findall(smiles)
 
     def fit(self, smiles_list: list[str]) -> None:
-        """Строит словарь по корпусу SMILES-строк.
+        self._token_to_idx = {}
+        self._idx_to_token = {}
 
-        Специальные токены из ``SPECIAL_TOKENS`` получают id 0–3
-        в указанном порядке. Остальные уникальные токены из корпуса
-        добавляются в **лексикографическом** порядке.
+        for i, tok in enumerate(self.SPECIAL_TOKENS):
+            self._token_to_idx[tok] = i
+            self._idx_to_token[i] = tok
 
-        Не забудьте заполнить как ``_token_to_idx``, так и
-        ``_idx_to_token``.
+        all_tokens: set[str] = set()
+        for smiles in smiles_list:
+            all_tokens.update(self.tokenize(smiles))
 
-        Args:
-            smiles_list: Список SMILES-строк для построения словаря.
-        """
-        pass
+        for tok in sorted(all_tokens):
+            if tok in self._token_to_idx:
+                continue
+            idx = len(self._token_to_idx)
+            self._token_to_idx[tok] = idx
+            self._idx_to_token[idx] = tok
+
 
     def encode(self, smiles: str, add_special: bool = True) -> list[int]:
-        """Кодирует SMILES-строку в список идентификаторов.
-
-        Args:
-            smiles: Входная SMILES-строка.
-            add_special: Если ``True``, оборачивает результат в
-                ``<bos> ... <eos>``.
-
-        Returns:
-            Список целочисленных идентификаторов. Неизвестные токены
-            заменяются на id ``<unk>``.
-
-        Raises:
-            RuntimeError: Если словарь не построен (``fit`` не вызван).
-        """
-        pass
+        self._check_fitted()
+        unk_id = self._token_to_idx["<unk>"]
+        ids = [self._token_to_idx.get(tok, unk_id) for tok in self.tokenize(smiles)]
+        if add_special:
+            ids = [self._token_to_idx["<bos>"]] + ids + [self._token_to_idx["<eos>"]]
+        return ids
 
     def decode(self, token_ids: list[int], skip_special: bool = True) -> str:
-        """Декодирует список идентификаторов обратно в SMILES-строку.
-
-        Args:
-            token_ids: Список идентификаторов.
-            skip_special: Если ``True``, специальные токены
-                (``<pad>``, ``<unk>``, ``<bos>``, ``<eos>``) удаляются
-                из вывода.
-
-        Returns:
-            Восстановленная SMILES-строка (конкатенация токенов).
-
-        Raises:
-            RuntimeError: Если словарь не построен.
-        """
-        pass
-
+        self._check_fitted()
+        special = set(self.SPECIAL_TOKENS)
+        parts: list[str] = []
+        for tid in token_ids:
+            tok = self._idx_to_token.get(tid)
+            if tok is None:
+                continue
+            if skip_special and tok in special:
+                continue
+            parts.append(tok)
+        return "".join(parts)
     @property
     def vocab(self) -> dict[str, int]:
-        """Возвращает копию словаря ``{токен: id}``."""
-        pass
+        return dict(self._token_to_idx)
 
     @property
     def vocab_size(self) -> int:
-        """Возвращает размер словаря (включая специальные токены)."""
-        pass
+        return len(self._token_to_idx)
 
     # ------------------------------------------------------------------
     # Private helpers
