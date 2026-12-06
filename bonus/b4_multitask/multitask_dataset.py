@@ -78,7 +78,7 @@ class EuroSATMultiTaskDataset(Dataset):
 
     def __len__(self) -> int:
         """Возвращает число изображений в этом сплите."""
-        pass
+        return len(self._indices)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         """Возвращает словарь ``{image, cls_target, reg_target}`` для индекса ``idx``.
@@ -89,4 +89,19 @@ class EuroSATMultiTaskDataset(Dataset):
                 - ``"cls_target"``: LongTensor ``()`` (0-мерный),
                 - ``"reg_target"``: FloatTensor ``()`` (0-мерный, pseudo-NDVI).
         """
-        pass
+        sample = self._dataset[self._indices[idx]]
+        image_pil = sample["image"]
+
+        raw = TF.to_tensor(image_pil)
+        ndvi = compute_pseudo_ndvi(raw)
+
+        if self._transform is not None:
+            image = self._transform(image_pil)
+        else:
+            image = raw
+
+        return {
+            "image": image,
+            "cls_target": torch.tensor(sample["label"], dtype=torch.long),
+            "reg_target": torch.tensor(ndvi, dtype=torch.float32),
+        }
