@@ -127,7 +127,20 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+
+    if freeze_backbone:
+        for name, parameter in model.named_parameters():
+            if not name.startswith("head."):
+                parameter.requires_grad = False
+
+    total_params = sum(p.numel() for p in model.parameters())
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total_params:,}")
+    print(f"Trainable parameters: {trainable_params:,} ({100 * trainable_params / total_params:.3f}%)")
+
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +215,38 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+
+    train_set = HFImageDataset(hf_dataset["train"], train_transform)
+    val_set = HFImageDataset(hf_dataset["validation"], eval_transform)
+    test_set = HFImageDataset(hf_dataset["test"], eval_transform)
+
+    pin_memory = torch.cuda.is_available()
+    train_loader = DataLoader(
+        train_set,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        val_set,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        test_set,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +380,48 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+
+    criterion = nn.CrossEntropyLoss()
+    trainable_parameters = [p for p in model.parameters() if p.requires_grad]
+    optimizer = AdamW(trainable_parameters, lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        total_samples = 0
+
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * images.size(0)
+            total_samples += images.size(0)
+
+        scheduler.step()
+
+        train_loss = running_loss / total_samples
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+        print(
+            f"Epoch {epoch}/{epochs} | train loss: {train_loss:.4f} | "
+            f"val loss: {val_loss:.4f} | val acc: {val_acc:.4f}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
