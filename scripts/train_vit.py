@@ -97,37 +97,24 @@ class HFImageDataset(Dataset):
 
 
 def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Module:
-    """Загружает предобученную ViT-Tiny из ``timm`` и адаптирует под задачу.
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
 
-    Алгоритм:
-        1. Загрузите модель::
+    in_features = model.head.in_features
+    model.head = nn.Linear(in_features, num_classes)
 
-               model = timm.create_model(
-                   "vit_tiny_patch16_224", pretrained=True
-               )
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            if not name.startswith("head."):
+                param.requires_grad = False
 
-        2. Замените классификационную голову на новую::
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    pct = 100.0 * trainable / total if total else 0.0
 
-               in_features = model.head.in_features  # 192 для vit_tiny
-               model.head = nn.Linear(in_features, num_classes)
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({pct:.3f}%)")
 
-        3. Если ``freeze_backbone=True``, заморозьте все параметры
-           **кроме** ``model.head`` (установите ``requires_grad=False``
-           для всех параметров, чьё имя не начинается с ``"head."``).
-
-        4. Выведите в stdout количество общих и обучаемых параметров::
-
-               Total parameters:     5_537_286
-               Trainable parameters: 1_930 (0.035%)
-
-    Args:
-        num_classes: Число классов целевой задачи (10 для EuroSAT).
-        freeze_backbone: Если ``True``, замораживает все слои кроме головы.
-
-    Returns:
-        Готовая к обучению модель ``nn.Module``.
-    """
-    pass
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -160,49 +147,40 @@ def get_dataloaders(
     img_size: int = 224,
     num_workers: int = 2,
 ) -> tuple[DataLoader, DataLoader, DataLoader]:
-    """Загружает датасет EuroSAT и создаёт DataLoader'ы.
+    hf_dataset = load_dataset("timm/eurosat-rgb")
 
-    Алгоритм:
-        1. Загрузите датасет через HuggingFace::
+    train_tf, eval_tf = _build_transforms(img_size)
 
-               hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_ds = HFImageDataset(hf_dataset["train"], transform=train_tf)
+    val_ds = HFImageDataset(hf_dataset["validation"], transform=eval_tf)
+    test_ds = HFImageDataset(hf_dataset["test"], transform=eval_tf)
 
-           Сплиты: ``"train"`` (16 200), ``"validation"`` (5 400),
-           ``"test"`` (5 400).
+    pin = torch.cuda.is_available()
 
-        2. Постройте transforms. Используйте ``_build_transforms(img_size)``
-           или создайте их вручную.
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        pin_memory=pin,
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin,
+    )
+    test_loader = DataLoader(
+        test_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin,
+    )
 
-           **Train transforms** (в указанном порядке):
-               - ``Resize(img_size, interpolation=InterpolationMode.BILINEAR)``
-               - ``RandomHorizontalFlip()``
-               - ``RandomVerticalFlip()``
-               - ``ColorJitter(brightness=0.2, contrast=0.2)``
-               - ``ToTensor()``
-               - ``Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD)``
-
-           **Val/Test transforms:**
-               - ``Resize(img_size, interpolation=InterpolationMode.BILINEAR)``
-               - ``ToTensor()``
-               - ``Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD)``
-
-        3. Оберните каждый сплит в ``HFImageDataset`` с соответствующим
-           transform.
-
-        4. Создайте ``DataLoader`` для каждого сплита:
-           - train: ``shuffle=True``, ``drop_last=True``
-           - val/test: ``shuffle=False``
-           - ``pin_memory=torch.cuda.is_available()``
-
-    Args:
-        batch_size: Размер батча.
-        img_size: Размер изображения после Resize (224 для ViT-Tiny).
-        num_workers: Число рабочих процессов DataLoader.
-
-    Returns:
-        Кортеж ``(train_loader, val_loader, test_loader)``.
-    """
-    pass
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -290,53 +268,57 @@ def train(
     device: str = "cuda",
     seed: int = 42,
 ) -> dict:
-    """Цикл обучения с валидацией после каждой эпохи.
+    set_seed(seed)
+    model = model.to(device)
 
-    Алгоритм:
-        1. **Seed.** Вызовите ``set_seed(seed)`` для воспроизводимости.
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(
+        [p for p in model.parameters() if p.requires_grad],
+        lr=lr,
+        weight_decay=0.01,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
 
-        2. **Подготовка.**
-           - Переместите модель на ``device``.
-           - ``criterion = nn.CrossEntropyLoss()``.
-           - ``optimizer = AdamW`` только по обучаемым параметрам
-             (``p.requires_grad == True``), ``lr=lr``, ``weight_decay=0.01``.
-           - ``scheduler = CosineAnnealingLR(optimizer, T_max=epochs)``.
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
 
-        3. **Цикл по эпохам** (от 1 до ``epochs``):
-           a. ``model.train()``. Итерируйтесь по ``train_loader``:
-              - ``optimizer.zero_grad()``
-              - ``logits = model(images)``
-              - ``loss = criterion(logits, labels)``
-              - ``loss.backward()``
-              - ``optimizer.step()``
-              - Накапливайте ``running_loss`` (взвешенный по размеру батча).
-           b. ``scheduler.step()`` после эпохи.
-           c. Вычислите ``val_loss, val_acc`` через ``evaluate(...)``.
-           d. Сохраните метрики в ``history``.
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        seen = 0
 
-        4. Верните словарь ``history`` с ключами
-           ``"train_loss"``, ``"val_loss"``, ``"val_acc"``
-           (каждый — список ``float`` длины ``epochs``).
+        pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False)
+        for images, labels in pbar:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
 
-    Args:
-        model: Модель для обучения.
-        train_loader: DataLoader обучающей выборки.
-        val_loader: DataLoader валидационной выборки.
-        epochs: Число эпох.
-        lr: Начальная скорость обучения.
-        device: Устройство (``"cuda"`` или ``"cpu"``).
-        seed: Seed для воспроизводимости.
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
 
-    Returns:
-        Словарь::
+            bs = images.size(0)
+            running_loss += loss.item() * bs
+            seen += bs
+            pbar.set_postfix(loss=f"{running_loss / seen:.4f}")
 
-            {
-                "train_loss": [float, ...],
-                "val_loss":   [float, ...],
-                "val_acc":    [float, ...],
-            }
-    """
-    pass
+        scheduler.step()
+
+        train_loss = running_loss / seen
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+
+        print(
+            f"Epoch {epoch:02d}/{epochs} | "
+            f"train_loss={train_loss:.4f} | "
+            f"val_loss={val_loss:.4f} | "
+            f"val_acc={val_acc:.4f}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
