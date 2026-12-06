@@ -1,12 +1,6 @@
 """Взвешенная multi-task loss: CE (классификация) + MSE (регрессия).
 
-Функции и классы:
-    MultiTaskLoss: модуль, считающий α·CE + (1−α)·MSE.
-
-Формула:
-
     L = α · CE(cls_logits, cls_target) + (1 − α) · MSE(reg_pred, reg_target)
-
 """
 
 from __future__ import annotations
@@ -21,11 +15,6 @@ import torch.nn.functional as F
 # ===========================================================================
 class MultiTaskLoss(nn.Module):
     """Взвешенная комбинация cross-entropy и MSE.
-
-    .. math::
-
-        L = \\alpha \\cdot \\text{CE}(\\text{cls\\_logits}, \\text{cls\\_target})
-          + (1 - \\alpha) \\cdot \\text{MSE}(\\text{reg\\_pred}, \\text{reg\\_target})
 
     Args:
         alpha: Вес классификационного loss'а, ``[0, 1]``.
@@ -48,22 +37,15 @@ class MultiTaskLoss(nn.Module):
         cls_target: torch.Tensor,
         reg_target: torch.Tensor,
     ) -> torch.Tensor:
-        """Считает взвешенную multi-task loss.
+        """Считает взвешенную multi-task loss (0-мерный тензор).
 
         Args:
-            cls_logits: ``(B, C)`` FloatTensor — сырые логиты классификатора.
-            reg_pred: ``(B, 1)`` FloatTensor — предсказание регрессионной головы.
+            cls_logits: ``(B, C)`` — сырые логиты классификатора.
+            reg_pred: ``(B, 1)`` — предсказание регрессионной головы.
             cls_target: ``(B,)`` LongTensor — метки классов.
             reg_target: ``(B,)`` FloatTensor — целевые значения pseudo-NDVI.
-
-        Returns:
-            0-мерный FloatTensor — скалярный loss.
-
-        Hint:
-            - ``F.cross_entropy(cls_logits, cls_target)`` — CE по сырым логитам.
-            - ``F.mse_loss(reg_pred.squeeze(-1), reg_target)`` — MSE;
-              ``squeeze(-1)`` нужен, чтобы привести ``(B, 1)`` к ``(B,)``,
-              иначе broadcast ``(B, 1)`` vs ``(B,)`` даст матрицу ``(B, B)``.
-            - Итог: ``alpha * ce + (1 - alpha) * mse``.
         """
-        pass
+        ce = F.cross_entropy(cls_logits, cls_target)
+        # squeeze(-1): (B, 1) -> (B,), иначе broadcast даст матрицу (B, B).
+        mse = F.mse_loss(reg_pred.squeeze(-1), reg_target)
+        return self.alpha * ce + (1.0 - self.alpha) * mse
