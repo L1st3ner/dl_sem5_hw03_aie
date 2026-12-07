@@ -80,60 +80,77 @@ class DriftDetector:
     # Задание B1.3a — fit
     # ------------------------------------------------------------------
 
-    def fit(self, reference: torch.Tensor) -> None:
-        """Сохраняет референсную выборку и вычисляет порог.
+    def fit(self, reference):
+        if reference.dim() != 2:
+            raise ValueError("reference must be 2D")
+        if reference.size(0) < self.window_size:
+            raise ValueError(
+                f"reference has {reference.size(0)} samples, need >= window_size={self.window_size}"
+            )
 
-        Если ``self.threshold`` задан явно — просто сохраняет его.
-        Иначе вычисляет **адаптивный порог** по референсу:
-            1. Разбить референс на ``n_windows = N // window_size``
-               непересекающихся окон.
-            2. Для каждой пары окон ``(i, j)`` (``i < j``) вычислить
-               расстояние через ``_compute_distance``.
-            3. Порог = ``mean + 3 * std`` расстояний (``std`` с
-               ``unbiased=False``; если расстояние одно — ``std = 0``).
+        self._reference = reference
 
-        Args:
-            reference: Референсная выборка ``(N_ref, D)``.
+        if self.threshold is not None:
+            self._fitted_threshold = float(self.threshold)
+            return
 
-        Raises:
-            ValueError: Если ``reference`` не 2D, содержит меньше
-                ``window_size`` сэмплов, или для адаптивного порога
-                нужно ``>= 2 * window_size`` сэмплов.
-        """
-        pass
+        n_windows = reference.size(0) // self.window_size
+        if n_windows < 2:
+            raise ValueError(
+                f"adaptive threshold needs >= 2 * window_size={self.window_size} samples, "
+                f"got {reference.size(0)}"
+            )
+
+        windows = [
+            reference[i * self.window_size : (i + 1) * self.window_size]
+            for i in range(n_windows)
+        ]
+
+        dists = []
+        for i in range(n_windows):
+            for j in range(i + 1, n_windows):
+                dists.append(self._compute_distance(windows[i], windows[j]))
+
+        d = torch.tensor(dists, dtype=torch.float64)
+        mu = d.mean()
+        sigma = d.std(unbiased=False) if len(dists) > 1 else torch.tensor(0.0, dtype=torch.float64)
+        self._fitted_threshold = float(mu + 3.0 * sigma)
 
     # ------------------------------------------------------------------
     # Задание B1.3b — detect
     # ------------------------------------------------------------------
 
-    def detect(self, stream: torch.Tensor) -> dict[str, Any]:
-        """Скользит окном по потоку и находит первый дрифт.
+    def detect(self, stream):
+        if self._reference is None or self._fitted_threshold is None:
+            raise RuntimeError("DriftDetector is not fitted. Call fit() first.")
+        if stream.dim() != 2:
+            raise ValueError("stream must be 2D")
+        if stream.size(1) != self._reference.size(1):
+            raise ValueError(
+                f"stream feature dim {stream.size(1)} != reference {self._reference.size(1)}"
+            )
 
-        Алгоритм:
-            1. Для каждой позиции ``start`` от 0 до
-               ``T − window_size`` с шагом ``step``:
-               - Вырезать окно ``stream[start : start + window_size]``.
-               - Вычислить расстояние до **всего** референса
-                 через ``_compute_distance``.
-               - Если расстояние **строго больше** порога и это первое
-                 превышение — запомнить ``start`` как ``drift_index``.
-            2. Вернуть словарь с результатами.
+        T = stream.size(0)
+        if T < self.window_size:
+            return {
+                "drift_detected": False,
+                "drift_index": None,
+                "distances": [],
+                "threshold": self._fitted_threshold,
+            }
 
-        Args:
-            stream: Входной поток ``(T, D)``.
+        distances = []
+        drift_index = None
+        for start in range(0, T - self.window_size + 1, self.step):
+            window = stream[start : start + self.window_size]
+            d = self._compute_distance(window, self._reference)
+            distances.append(d)
+            if d > self._fitted_threshold and drift_index is None:
+                drift_index = start
 
-        Returns:
-            Словарь с ключами:
-                - ``"drift_detected"``: ``bool``.
-                - ``"drift_index"``: ``int | None`` — индекс начала
-                  первого окна с дрифтом.
-                - ``"distances"``: ``list[float]`` — расстояния
-                  для каждого окна.
-                - ``"threshold"``: ``float`` — использованный порог.
-
-        Raises:
-            RuntimeError: Если ``fit`` не был вызван.
-            ValueError: Если ``stream`` не 2D или размерности
-                не совпадают с референсом.
-        """
-        pass
+        return {
+            "drift_detected": drift_index is not None,
+            "drift_index": drift_index,
+            "distances": distances,
+            "threshold": self._fitted_threshold,
+        }

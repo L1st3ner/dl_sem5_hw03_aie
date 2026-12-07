@@ -43,110 +43,75 @@ def _pairwise_squared_distances(a: torch.Tensor, b: torch.Tensor) -> torch.Tenso
 # Задание B1.1a. MMD с RBF-ядром
 # ======================================================================
 
-def mmd_rbf(
-    X: torch.Tensor,
-    Y: torch.Tensor,
-    gamma: float | None = None,
-) -> torch.Tensor:
-    """Квадрат Maximum Mean Discrepancy с гауссовым (RBF) ядром.
+def _validate_pair(X, Y):
+    if X.dim() != 2 or Y.dim() != 2:
+        raise ValueError("X and Y must be 2D tensors")
+    if X.size(1) != Y.size(1):
+        raise ValueError(f"feature dims differ: {X.size(1)} vs {Y.size(1)}")
+    if X.size(0) < 1 or Y.size(0) < 1:
+        raise ValueError("X and Y must be non-empty")
 
-    Формула:
-        MMD²(X, Y) = E[k(x,x')] − 2·E[k(x,y)] + E[k(y,y')],
-        где k(a, b) = exp(−γ·||a − b||²).
+def mmd_rbf(X, Y, gamma=None):
+    _validate_pair(X, Y)
 
-    Median heuristic (при ``gamma is None``):
-        1. Объединить X и Y: ``Z = concat(X, Y)``.
-        2. Вычислить попарные квадраты расстояний в Z.
-        3. Взять медиану **верхнего треугольника** (без диагонали).
-        4. ``γ = 1 / (2 · median)``. Если медиана равна 0 — ``γ = 1.0``.
+    if gamma is None:
+        Z = torch.cat([X, Y], dim=0)
+        d2 = _pairwise_squared_distances(Z, Z)
+        triu = torch.triu(d2, diagonal=1)
+        median = triu[triu > 0].median() if (triu > 0).any() else torch.tensor(0.0, device=Z.device)
+        gamma = 1.0 / (2.0 * median) if median.item() > 0 else 1.0
+        gamma = float(gamma)
 
-    Подсказка: используйте ``_pairwise_squared_distances`` для вычисления
-    матриц расстояний.
-
-    Args:
-        X: Выборка формы ``(N, D)``.
-        Y: Выборка формы ``(M, D)``.
-        gamma: Ширина ядра. ``None`` — использовать median heuristic.
-
-    Returns:
-        Скаляр (0-d тензор).
-
-    Raises:
-        ValueError: Если X или Y не 2D, размерности не совпадают,
-            или выборка пуста.
-    """
-    pass
+    K_XX = torch.exp(-gamma * _pairwise_squared_distances(X, X)).mean()
+    K_YY = torch.exp(-gamma * _pairwise_squared_distances(Y, Y)).mean()
+    K_XY = torch.exp(-gamma * _pairwise_squared_distances(X, Y)).mean()
+    return K_XX - 2.0 * K_XY + K_YY
 
 
 # ======================================================================
 # Задание B1.1b. Косинусное расстояние между центроидами
 # ======================================================================
 
-def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
-    """Косинусное расстояние между центроидами (средними) выборок.
-
-    Формула:
-        d(X, Y) = 1 − cos(μ_X, μ_Y),
-
-    где μ_X = mean(X, dim=0), μ_Y = mean(Y, dim=0).
-
-    Подсказка: используйте ``F.cosine_similarity`` с ``eps=1e-12``.
-
-    Args:
-        X: Выборка формы ``(N, D)``.
-        Y: Выборка формы ``(M, D)``.
-
-    Returns:
-        Скаляр (0-d тензор) в диапазоне ``[0, 2]``.
-
-    Raises:
-        ValueError: Если X или Y не 2D, размерности не совпадают,
-            или выборка пуста.
-    """
-    pass
-
+def cosine_centroid_distance(X, Y):
+    _validate_pair(X, Y)
+    mu_x = X.mean(dim=0)
+    mu_y = Y.mean(dim=0)
+    sim = F.cosine_similarity(mu_x, mu_y, dim=0, eps=1e-12)
+    return 1.0 - sim
 
 # ======================================================================
 # Задание B1.1c. Sliced Wasserstein Distance
 # ======================================================================
 
-def sliced_wasserstein_distance(
-    X: torch.Tensor,
-    Y: torch.Tensor,
-    n_projections: int = 100,
-    seed: int | None = None,
-) -> torch.Tensor:
-    """Монте-Карло оценка Sliced Wasserstein-1 расстояния.
+def sliced_wasserstein_distance(X, Y, n_projections=100, seed=None):
+    _validate_pair(X, Y)
+    if n_projections < 1:
+        raise ValueError(f"n_projections must be >= 1, got {n_projections}")
 
-    Алгоритм:
-        1. Сгенерировать ``n_projections`` случайных направлений
-           на единичной сфере S^{D−1} (через нормализацию N(0, I)).
-           Если ``seed is not None`` — создать отдельный
-           ``torch.Generator`` с этим seed (не затрагивая глобальный RNG).
-        2. Спроецировать X и Y на каждое направление (матричное
-           умножение) → одномерные выборки.
-        3. Отсортировать проекции вдоль оси выборок.
-        4. Если размеры выборок различаются — привести обе к общей
-           квантильной сетке размера ``max(N, M)`` через
-           ``_quantile_resample``.
-        5. Wasserstein-1 между одномерными отсортированными выборками
-           одного размера = среднее абсолютной разности.
-        6. Усреднить по всем направлениям.
+    D = X.size(1)
+    device, dtype = X.device, X.dtype
 
-    Args:
-        X: Выборка формы ``(N, D)``.
-        Y: Выборка формы ``(M, D)``.
-        n_projections: Число случайных направлений.
-        seed: Seed для генератора направлений (опционально).
+    if seed is not None:
+        gen = torch.Generator(device=device).manual_seed(int(seed))
+    else:
+        gen = None
 
-    Returns:
-        Неотрицательный скаляр (0-d тензор).
+    theta = torch.randn(n_projections, D, device=device, dtype=dtype, generator=gen)
+    theta = theta / theta.norm(dim=1, keepdim=True).clamp_min(1e-12)
 
-    Raises:
-        ValueError: Если X или Y не 2D, размерности не совпадают,
-            выборка пуста или ``n_projections < 1``.
-    """
-    pass
+    P_X = X @ theta.T   # (N, K)
+    P_Y = Y @ theta.T   # (M, K)
+
+    P_X, _ = torch.sort(P_X, dim=0)
+    P_Y, _ = torch.sort(P_Y, dim=0)
+
+    N, M = P_X.size(0), P_Y.size(0)
+    if N != M:
+        grid = torch.linspace(0.0, 1.0, steps=max(N, M), device=device, dtype=dtype)
+        P_X = _quantile_resample(P_X, grid)
+        P_Y = _quantile_resample(P_Y, grid)
+
+    return (P_X - P_Y).abs().mean()
 
 
 def _quantile_resample(
