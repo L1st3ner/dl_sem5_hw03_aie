@@ -127,7 +127,19 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            if not name.startswith("head."):
+                param.requires_grad = False
+
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({100 * trainable / total:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +214,33 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    pin_memory = torch.cuda.is_available()
+
+    train_loader = DataLoader(
+        HFImageDataset(hf_dataset["train"], train_transform),
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        HFImageDataset(hf_dataset["validation"], eval_transform),
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        HFImageDataset(hf_dataset["test"], eval_transform),
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +374,47 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(
+        [p for p in model.parameters() if p.requires_grad],
+        lr=lr,
+        weight_decay=0.01,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history: dict[str, list[float]] = {"train_loss": [], "val_loss": [], "val_acc": []}
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        seen = 0
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * images.size(0)
+            seen += images.size(0)
+
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+        history["train_loss"].append(running_loss / seen)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(
+            f"Epoch {epoch:2d}/{epochs} | train loss {history['train_loss'][-1]:.4f} "
+            f"| val loss {val_loss:.4f} | val acc {val_acc:.4f}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +464,30 @@ def save_confusion_matrix(
     plt.tight_layout()
     plt.savefig(path, dpi=150)
     plt.close(fig)
+
+
+# Вопрос 4.2: изучите confusion matrix. Какие пары классов модель путает чаще всего?
+# Почему эти классы визуально похожи на спутниковых снимках?
+#
+# Ответ: чаще всего модель путает Highway и River. 25 автомагистралей она приняла
+# за реки и 29 рек за автомагистрали, это 54 из 361 ошибки на test. Остальные пары
+# заметно реже: PermanentCrop и HerbaceousVegetation (18 + 10), PermanentCrop
+# и AnnualCrop (12 + 8), River и Pasture (15 + 4), SeaLake с River (12 + 7)
+# и с Forest (13 + 3). Хуже всего модель узнаёт River (recall 0.87) и Highway (0.88).
+#
+# Снимок 64×64 при 10 м на пиксель покрывает 640×640 м. Дорога и река на нём
+# выглядят одинаково: полоса в несколько пикселей поперёк полей. Отличить их можно
+# по цвету и по тому, насколько линия прямая, но мутная или узкая река по цвету
+# близка к асфальту, а после растяжения 64→224 полоса ещё и размывается.
+# PermanentCrop означает сады и виноградники. Ряды деревьев при таком разрешении
+# почти не видны, остаётся зелёное поле с неровной текстурой, и оно похоже и на луг,
+# и на обычную пашню. Узкая река среди лугов занимает малую часть кадра, остальное
+# там пастбище. Глубокое озеро и густой хвойный лес в RGB одинаково тёмные и почти
+# без текстуры.
+#
+# Думаю, свою роль играет и заморозка backbone. Обучается только голова на 1930
+# параметров, а признаки взяты с ImageNet, где спутниковых снимков нет, так что
+# тонкие различия цвета и текстуры линейной голове разделить трудно.
 
 
 # ---------------------------------------------------------------------------
