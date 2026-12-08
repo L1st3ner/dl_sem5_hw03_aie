@@ -89,6 +89,14 @@ class TransformerEncoderBlock(nn.Module):
             nn.Dropout(dropout),
         )
 
+    @property
+    def linear1(self) -> nn.Linear:
+        return self.ffn[0]
+
+    @property
+    def linear2(self) -> nn.Linear:
+        return self.ffn[3]
+
     def forward(
         self,
         x: torch.Tensor,

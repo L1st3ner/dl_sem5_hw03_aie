@@ -240,6 +240,10 @@ class TokenEmbeddingPipeline(nn.Module):
         self.d_model = d_model
         self.max_len = max_len
 
+    @property
+    def token_embedding(self) -> nn.Embedding:
+        return self.tok_emb
+
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Пропускает входные идентификаторы через эмбеддинг-пайплайн.
 
