@@ -64,7 +64,13 @@ def scaled_dot_product_attention(
         Используйте отрицательные индексы осей (``-1``, ``-2``) и
         ``torch.matmul`` вместо фиксированных индексов.
     """
-    pass
+    d_k = query.size(-1)
+    scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(d_k)
+    if mask is not None:
+        scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
+    weights = F.softmax(scores, dim=-1)
+    output = torch.matmul(weights, value)
+    return output, weights
 
 
 # ======================================================================
@@ -109,7 +115,23 @@ class MultiHeadAttention(nn.Module):
             d_model: Размерность модели.
             num_heads: Количество голов внимания.
         """
-        pass
+        super().__init__()
+        if num_heads < 1 or d_model % num_heads != 0:
+            raise ValueError(
+                f"d_model ({d_model}) must be divisible by num_heads ({num_heads})"
+            )
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+
+        self.w_q = nn.Linear(d_model, d_model, bias=True)
+        self.w_k = nn.Linear(d_model, d_model, bias=True)
+        self.w_v = nn.Linear(d_model, d_model, bias=True)
+        self.w_o = nn.Linear(d_model, d_model, bias=True)
+
+    def _split_heads(self, x: torch.Tensor) -> torch.Tensor:
+        batch_size, seq_len, _ = x.shape
+        return x.view(batch_size, seq_len, self.num_heads, self.d_k).transpose(1, 2)
 
     def forward(
         self,
@@ -156,4 +178,15 @@ class MultiHeadAttention(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len_q, d_model)``.
         """
-        pass
+        batch_size, seq_len_q, _ = query.shape
+
+        q = self._split_heads(self.w_q(query))
+        k = self._split_heads(self.w_k(key))
+        v = self._split_heads(self.w_v(value))
+
+        if mask is not None and mask.dim() == 3:
+            mask = mask.unsqueeze(1)
+
+        out, _ = scaled_dot_product_attention(q, k, v, mask)
+        out = out.transpose(1, 2).contiguous().view(batch_size, seq_len_q, self.d_model)
+        return self.w_o(out)
