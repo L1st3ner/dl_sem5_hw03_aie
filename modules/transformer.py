@@ -251,7 +251,7 @@ class TransformerEncoder(nn.Module):
             Тензор ``(batch_size, seq_len, d_model)``.
         """
         x = self.embedding(input_ids)
-        
+
         if attention_mask is not None and attention_mask.dim() == 2:
             attention_mask = attention_mask.unsqueeze(1)
 
