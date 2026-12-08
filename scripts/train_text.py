@@ -186,7 +186,14 @@ def batch_collate(batch: list[tuple[list[int], int]], pad_id: int) -> dict[str, 
 
         где ``L`` - длина самой длинной последовательности в батче.
     """
-    pass
+    sequences = [ids for ids, _ in batch]
+    input_ids, attention_mask = collate_fn(sequences, pad_id=pad_id)
+    labels = torch.tensor([label for _, label in batch], dtype=torch.long)
+    return {
+        "input_ids": input_ids,
+        "attention_mask": attention_mask,
+        "labels": labels,
+    }
 
 
 def get_dataloaders(
@@ -237,7 +244,42 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset(DATASET_NAME, DATASET_CONFIG)
+
+    splits = {name: hf_dataset[name] for name in ("train", "validation", "test")}
+    if fast:
+        splits = {name: _subset(split, FAST_SUBSET[name]) for name, split in splits.items()}
+
+    datasets = {name: HFTextDataset(split, tokenizer, max_len) for name, split in splits.items()}
+    collate = partial(batch_collate, pad_id=tokenizer.pad_token_id)
+    pin_memory = torch.cuda.is_available()
+
+    train_loader = DataLoader(
+        datasets["train"],
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        collate_fn=collate,
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        datasets["validation"],
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        collate_fn=collate,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        datasets["test"],
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        collate_fn=collate,
+        pin_memory=pin_memory,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +334,13 @@ class PretrainedTextClassifier(nn.Module):
             pooling: ``"mean"`` или ``"cls"``.
             dropout: Вероятность dropout.
         """
-        pass
+        super().__init__()
+        if pooling not in ("mean", "cls"):
+            raise ValueError(f"pooling must be 'mean' or 'cls', got {pooling!r}")
+        self.backbone = backbone
+        self.pooling = pooling
+        self.dropout = nn.Dropout(dropout)
+        self.head = nn.Linear(backbone.config.hidden_size, num_classes)
 
     def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
         """Считает логиты.
@@ -320,7 +368,14 @@ class PretrainedTextClassifier(nn.Module):
         Returns:
             Логиты ``(B, num_classes)``.
         """
-        pass
+        hidden = self.backbone(
+            input_ids=input_ids, attention_mask=attention_mask
+        ).last_hidden_state  # (B, L, hidden)
+        if self.pooling == "cls":
+            pooled = hidden[:, 0]
+        else:
+            pooled = masked_mean_pooling(hidden, attention_mask)
+        return self.head(self.dropout(pooled))
 
 
 def get_pretrained_encoder(
@@ -357,7 +412,19 @@ def get_pretrained_encoder(
     Returns:
         Готовая к обучению модель ``PretrainedTextClassifier``.
     """
-    pass
+    backbone = AutoModel.from_pretrained(PRETRAINED_NAME)
+    model = PretrainedTextClassifier(backbone, num_classes, pooling=pooling)
+
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            if not name.startswith("head."):
+                param.requires_grad = False
+
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({100 * trainable / total:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -501,7 +568,52 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model = model.to(device)
+
+    criterion = nn.CrossEntropyLoss()
+    trainable_params = [p for p in model.parameters() if p.requires_grad]
+    optimizer = AdamW(trainable_params, lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history: dict[str, list[float]] = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        num_samples = 0
+
+        progress = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False)
+        for batch in progress:
+            input_ids = batch["input_ids"].to(device, non_blocking=True)
+            attention_mask = batch["attention_mask"].to(device, non_blocking=True)
+            labels = batch["labels"].to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = model(input_ids, attention_mask)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * labels.size(0)
+            num_samples += labels.size(0)
+            progress.set_postfix(loss=f"{loss.item():.4f}")
+
+        scheduler.step()
+
+        train_loss = running_loss / num_samples
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+
+        print(
+            f"Epoch {epoch:2d}/{epochs} | train loss {train_loss:.4f} | "
+            f"val loss {val_loss:.4f} | val acc {val_acc:.4f}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
