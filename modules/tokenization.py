@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from curses.ascii import SP
 from typing import ClassVar
 
 
@@ -42,6 +43,7 @@ class BPETokenizer:
 
     def __init__(self) -> None:
         self._vocab: dict[str, int] = {}
+        self._id_to_token: list[str] = []
         self._merges: list[tuple[str, str]] = []
 
     # ------------------------------------------------------------------
@@ -74,7 +76,35 @@ class BPETokenizer:
             ``_init_splits``, ``_base_vocab``, ``_compute_pair_freqs``
             и ``_merge_pair``, которые уже реализованы ниже.
         """
-        pass
+        if vocab_size < 1:
+            raise ValueError(f'vocab_size must be positive, got vocab_size = {vocab_size}')
+        word_freq = self._build_word_freqs(corpus)
+        splits = self._init_splits(word_freq)
+        self._vocab = self._base_vocab(splits)
+        self._merges = []
+
+        while len(self._vocab) < vocab_size:
+            current_pairs_freq = self._compute_pair_freqs(splits, word_freq)
+            if not current_pairs_freq:
+                break
+            best_pair = max(current_pairs_freq.keys(), key=lambda pair: current_pairs_freq[pair])
+
+            self._merges.append(best_pair)
+            new_token = best_pair[0] + best_pair[1]
+            self._vocab[new_token] = len(self._vocab)
+            splits = self._merge_pair(best_pair, splits)
+
+        self._id_to_token = [''] * len(self._vocab)
+        for token, token_id in self._vocab.items():
+            self._id_to_token[token_id] = token
+
+    def i2t(self, token_id: int) -> str:
+        if token_id < 0 or token_id >= len(self._vocab):
+            raise KeyError
+        return self._id_to_token[token_id]
+
+    def t2i(self, token: str) -> int:
+        return self._vocab[token]
 
     def encode(self, text: str) -> list[int]:
         """Кодирует произвольную строку в последовательность токен-id.
@@ -93,7 +123,14 @@ class BPETokenizer:
             RuntimeError: Если токенизатор не обучен (``fit`` не вызван).
             KeyError: Если подслово не найдено в словаре.
         """
-        pass
+        self._check_fitted()
+        tokens_sequence: list[int] = []
+        for word in text.strip().split():
+            word_tokens = self._tokenize_word(word)
+            word_token_ids = [self.t2i(_token) for _token in word_tokens]
+            tokens_sequence += word_token_ids
+
+        return tokens_sequence
 
     def decode(self, token_ids: list[int]) -> str:
         """Декодирует последовательность токен-id обратно в строку.
@@ -115,12 +152,23 @@ class BPETokenizer:
             RuntimeError: Если токенизатор не обучен.
             KeyError: Если идентификатор не найден в словаре.
         """
-        pass
+        self._check_fitted()
+        decoded_string = ''
+        for i, token_id in enumerate(token_ids):
+            token = self.i2t(token_id)
+            if token.endswith(self.END_OF_WORD):
+                decoded_string += token.removesuffix(self.END_OF_WORD)
+                decoded_string += ' ' if i < (len(token_ids) - 1) else ''
+            else:
+                decoded_string += token
+
+        return decoded_string
 
     @property
     def vocab(self) -> dict[str, int]:
         """Возвращает копию текущего словаря ``{токен: id}``."""
-        pass
+        self._check_fitted()
+        return self._vocab.copy()
 
     # ------------------------------------------------------------------
     # Private helpers — уже реализованы, используйте их в методах выше
@@ -293,7 +341,7 @@ class SmilesTokenizer:
             >>> tok.tokenize("CC(=O)[O-]")
             ['C', 'C', '(', '=', 'O', ')', '[O-]']
         """
-        pass
+        return self._SMILES_REGEX.findall(smiles)
 
     def fit(self, smiles_list: list[str]) -> None:
         """Строит словарь по корпусу SMILES-строк.
@@ -308,7 +356,17 @@ class SmilesTokenizer:
         Args:
             smiles_list: Список SMILES-строк для построения словаря.
         """
-        pass
+        self._idx_to_token = dict(enumerate(self.SPECIAL_TOKENS))
+        self._token_to_idx = {v: k for k, v in self._idx_to_token.items()}
+
+        other_tokens = set()
+        for smiles in smiles_list:
+            tokens = self.tokenize(smiles)
+            other_tokens |= set(tokens)
+
+        for token in sorted(other_tokens):
+            self._token_to_idx[token] = len(self._token_to_idx)
+            self._idx_to_token[len(self._idx_to_token)] = token
 
     def encode(self, smiles: str, add_special: bool = True) -> list[int]:
         """Кодирует SMILES-строку в список идентификаторов.
@@ -325,7 +383,17 @@ class SmilesTokenizer:
         Raises:
             RuntimeError: Если словарь не построен (``fit`` не вызван).
         """
-        pass
+        self._check_fitted()
+        tokens_ids = []
+        if add_special:
+            tokens_ids.append(self._token_to_idx[self.SPECIAL_TOKENS[2]])
+        for token in self.tokenize(smiles):
+            tokens_ids.append(self._token_to_idx.get(token, 1))
+        if add_special:
+            tokens_ids.append(self._token_to_idx[self.SPECIAL_TOKENS[3]])
+
+        return tokens_ids
+
 
     def decode(self, token_ids: list[int], skip_special: bool = True) -> str:
         """Декодирует список идентификаторов обратно в SMILES-строку.
@@ -342,17 +410,24 @@ class SmilesTokenizer:
         Raises:
             RuntimeError: Если словарь не построен.
         """
-        pass
+        self._check_fitted()
+        symbols = []
+        for token_id in token_ids:
+            if (token_id < 4 and skip_special) or token_id not in self._idx_to_token:
+                continue
+            symbols.append(self._idx_to_token[token_id])
+
+        return ''.join(symbols)
 
     @property
     def vocab(self) -> dict[str, int]:
         """Возвращает копию словаря ``{токен: id}``."""
-        pass
+        return self._token_to_idx.copy()
 
     @property
     def vocab_size(self) -> int:
         """Возвращает размер словаря (включая специальные токены)."""
-        pass
+        return len(self._token_to_idx)
 
     # ------------------------------------------------------------------
     # Private helpers

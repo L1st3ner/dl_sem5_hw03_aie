@@ -15,6 +15,11 @@ import torch.nn as nn
 from modules.transformer import TransformerEncoder
 
 
+def _masked_mean(hidden: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
+    mask = attention_mask.unsqueeze(-1).to(hidden.dtype)
+    return (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp_min(1)
+
+
 # ======================================================================
 # Задание B3.2a. Transformer-регрессор
 # ======================================================================
@@ -68,7 +73,18 @@ class SmilesTransformerRegressor(nn.Module):
 
         Не забудьте вызвать ``super().__init__()``.
         """
-        pass
+        super().__init__()
+        self.encoder = TransformerEncoder(
+            vocab_size=vocab_size,
+            d_model=d_model,
+            num_heads=num_heads,
+            d_ff=d_ff,
+            num_layers=num_layers,
+            max_len=max_len,
+            dropout=dropout,
+            pad_idx=pad_idx,
+        )
+        self.head = nn.Linear(d_model, 1)
 
     def forward(
         self,
@@ -94,7 +110,8 @@ class SmilesTransformerRegressor(nn.Module):
         Returns:
             Тензор ``(B, 1)``, ``torch.float``.
         """
-        pass
+        hidden = self.encoder(input_ids, attention_mask)
+        return self.head(_masked_mean(hidden, attention_mask))
 
 
 # ======================================================================
@@ -144,7 +161,11 @@ class BagOfTokensBaseline(nn.Module):
         Raises:
             ValueError: Если ``vocab_size < 1`` или ``embed_dim < 1``.
         """
-        pass
+        super().__init__()
+        if vocab_size < 1 or embed_dim < 1:
+            raise ValueError("vocab_size and embed_dim must be positive")
+        self.embed = nn.Embedding(vocab_size, embed_dim, padding_idx=pad_idx)
+        self.head = nn.Linear(embed_dim, 1)
 
     def forward(
         self,
@@ -167,4 +188,5 @@ class BagOfTokensBaseline(nn.Module):
         Returns:
             Тензор ``(B, 1)``, ``torch.float``.
         """
-        pass
+        hidden = self.embed(input_ids)
+        return self.head(_masked_mean(hidden, attention_mask))
