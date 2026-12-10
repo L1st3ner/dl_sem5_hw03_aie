@@ -1,54 +1,12 @@
-# ========================
-# Python
-# ========================
-.idea/
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-*.egg-info/
-*.egg
-dist/
-build/
-.eggs/
-*.whl
-*.pyc
-
-# ========================
-# Virtual Environments
-# ========================
-venv/
+.pytest_cache/
 .venv/
-env/
-ENV/
-
-# ========================
-# PyCharm
-# ========================
-.idea/
-*.iml
-
-# ========================
-# Windows
-# ========================
-Thumbs.db
-ehthumbs.db
-desktop.ini
-$RECYCLE.BIN/
-
-# ========================
-# macOS (на всякий случай)
-# ========================
-.DS_Store
-
-# ========================
-# Jupyter / Colab
-# ========================
+venv/
 .ipynb_checkpoints/
-
-# ========================
-# Misc
-# ========================
-*.log
+*.pt
+*.pth
+*.safetensors
+.cache/
+data/
 .env
-PAT.txt

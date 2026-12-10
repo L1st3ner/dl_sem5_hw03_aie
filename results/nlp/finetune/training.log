@@ -1,0 +1,50 @@
+Device: cpu
+Seed:   42
+Run:    finetune (model: pretrained, pooling: mean)
+Epochs: 10, batch_size: 64, lr: 5e-05, max_len: 64
+------------------------------------------------------------
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Train / val / test: 11514 / 2033 / 2974
+
+Loading weights:   0%|          | 0/55 [00:00<?, ?it/s]
+Loading weights: 100%|██████████| 55/55 [00:00<00:00, 4146.66it/s]
+[transformers] [1mBertModel LOAD REPORT[0m from: cointegrated/rubert-tiny2
+Key                                        | Status     |  | 
+-------------------------------------------+------------+--+-
+cls.seq_relationship.weight                | UNEXPECTED |  | 
+cls.predictions.transform.dense.weight     | UNEXPECTED |  | 
+cls.seq_relationship.bias                  | UNEXPECTED |  | 
+cls.predictions.transform.LayerNorm.weight | UNEXPECTED |  | 
+cls.predictions.transform.LayerNorm.bias   | UNEXPECTED |  | 
+cls.predictions.bias                       | UNEXPECTED |  | 
+cls.predictions.transform.dense.bias       | UNEXPECTED |  | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+Total parameters:     29,199,402
+Trainable parameters: 29,199,402 (100.000%)
+------------------------------------------------------------
+Starting training...
+Epoch 01/10 | train loss: 1.4206 | val loss: 0.5918 | val acc: 0.8470
+Epoch 02/10 | train loss: 0.5045 | val loss: 0.4430 | val acc: 0.8721
+Epoch 03/10 | train loss: 0.3560 | val loss: 0.4060 | val acc: 0.8775
+Epoch 04/10 | train loss: 0.2735 | val loss: 0.3747 | val acc: 0.8869
+Epoch 05/10 | train loss: 0.2156 | val loss: 0.3681 | val acc: 0.8923
+Epoch 06/10 | train loss: 0.1743 | val loss: 0.3693 | val acc: 0.8942
+Epoch 07/10 | train loss: 0.1461 | val loss: 0.3692 | val acc: 0.8928
+Epoch 08/10 | train loss: 0.1297 | val loss: 0.3727 | val acc: 0.8933
+Epoch 09/10 | train loss: 0.1238 | val loss: 0.3720 | val acc: 0.8918
+Epoch 10/10 | train loss: 0.1183 | val loss: 0.3733 | val acc: 0.8923
+Training finished in 1385.9 sec.
+------------------------------------------------------------
+Evaluating on test set...
+Test loss: 0.3881 | Test accuracy: 0.8968
+Building confusion matrix...
+Saving artifacts...
+------------------------------------------------------------
+Done. Artifacts saved to /content/hw3_nlp_474321/results/nlp/finetune/
+  - metrics.json         (test_acc = 0.8968)
+  - loss_curve.png
+  - confusion_matrix.png
+  - predictions.csv      (2974 rows)
+  Model weights are not saved (rubert-tiny2 ~117 MB, GitHub limit 100 MB).

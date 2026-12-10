@@ -1,0 +1,16 @@
+{
+  "dataset": "mteb/amazon_massive_scenario",
+  "config": "ru",
+  "split_sizes": {
+    "train": 11514,
+    "test": 2974,
+    "validation": 2033
+  },
+  "test_ids_sha256": "33aa94f6b04c58b015554af6faa1fd8b40614dc0442ac2ab8e3704ff41fa3bd8",
+  "test_labels_sha256": "3d0b271653542df05e8986f2a7d5023596ca424f866e2b1cd6a8bef2421bc0dd",
+  "split_content_sha256": {
+    "train": "cc0f603b16f208b8fbd4b4137b5d10e44dccb06ff370187adcd929a86b3e2f87",
+    "test": "4d5a5470ce6104efd36826025afe65cccc78296dcaec07e66e35a38b93043b13",
+    "validation": "c582439dc32298da64feb17ad0c2d85f81f1237b065a646fb95ed41e46dd54b7"
+  }
+}

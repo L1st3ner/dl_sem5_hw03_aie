@@ -1,0 +1,43 @@
+Device: cpu
+Seed:   42
+Run:    scratch (model: scratch, pooling: mean)
+Epochs: 10, batch_size: 64, lr: 0.001, max_len: 64
+------------------------------------------------------------
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+Generating train split: 0 examples [00:00, ? examples/s]
+Generating train split: 11514 examples [00:00, 221094.44 examples/s]
+
+Generating test split: 0 examples [00:00, ? examples/s]
+Generating test split: 2974 examples [00:00, 281786.89 examples/s]
+
+Generating validation split: 0 examples [00:00, ? examples/s]
+Generating validation split: 2033 examples [00:00, 267657.10 examples/s]
+Train / val / test: 11514 / 2033 / 2974
+Total parameters:     10,997,778
+Trainable parameters: 10,997,778 (100.000%)
+------------------------------------------------------------
+Starting training...
+Epoch 01/10 | train loss: 1.6142 | val loss: 0.9733 | val acc: 0.7250
+Epoch 02/10 | train loss: 0.8248 | val loss: 0.7804 | val acc: 0.7782
+Epoch 03/10 | train loss: 0.5948 | val loss: 0.7261 | val acc: 0.7988
+Epoch 04/10 | train loss: 0.4411 | val loss: 0.7188 | val acc: 0.8072
+Epoch 05/10 | train loss: 0.3214 | val loss: 0.7246 | val acc: 0.8165
+Epoch 06/10 | train loss: 0.2355 | val loss: 0.7619 | val acc: 0.8165
+Epoch 07/10 | train loss: 0.1762 | val loss: 0.7540 | val acc: 0.8283
+Epoch 08/10 | train loss: 0.1379 | val loss: 0.7610 | val acc: 0.8254
+Epoch 09/10 | train loss: 0.1147 | val loss: 0.7694 | val acc: 0.8269
+Epoch 10/10 | train loss: 0.1080 | val loss: 0.7704 | val acc: 0.8269
+Training finished in 442.6 sec.
+------------------------------------------------------------
+Evaluating on test set...
+Test loss: 0.7622 | Test accuracy: 0.8373
+Building confusion matrix...
+Saving artifacts...
+------------------------------------------------------------
+Done. Artifacts saved to /content/hw3_nlp_474321/results/nlp/scratch/
+  - metrics.json         (test_acc = 0.8373)
+  - loss_curve.png
+  - confusion_matrix.png
+  - predictions.csv      (2974 rows)
+  Model weights are not saved (rubert-tiny2 ~117 MB, GitHub limit 100 MB).

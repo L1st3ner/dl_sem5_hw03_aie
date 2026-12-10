@@ -1,0 +1,13 @@
+# Versions used for the completed CPU training runs (Python 3.12.14).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1+cpu
+transformers==5.22.2
+datasets==5.1.0
+numpy==2.3.5
+matplotlib==3.10.8
+scikit-learn==1.8.0
+pandas==2.2.3
+pytest==9.1.1
+nbformat==5.11.1
+nbclient==0.11.0
+ipykernel==7.4.0
