@@ -1,12 +1,67 @@
+# ========================
+# Python
+# ========================
+.idea/
 __pycache__/
 *.py[cod]
-.pytest_cache/
-.venv/
+*$py.class
+*.so
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+*.whl
+*.pyc
+
+# ========================
+# Virtual Environments
+# ========================
 venv/
+.venv/
+env/
+ENV/
+
+# ========================
+# PyCharm
+# ========================
+.idea/
+*.iml
+
+# ========================
+# Windows
+# ========================
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ========================
+# macOS (на всякий случай)
+# ========================
+.DS_Store
+
+# ========================
+# Jupyter / Colab
+# ========================
 .ipynb_checkpoints/
+
+# ========================
+# Misc
+# ========================
+*.log
+.env
+PAT.txt
+
+# ========================
+# NLP training artifacts
+# ========================
+.pytest_cache/
 *.pt
 *.pth
 *.safetensors
 .cache/
-data/
-.env
+/data/
+
+# Keep NLP training logs required for the report
+!results/nlp/**/training.log
