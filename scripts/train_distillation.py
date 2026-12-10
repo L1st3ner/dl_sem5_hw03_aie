@@ -37,7 +37,7 @@ from bonus.b2_distillation.train_distill import (
 
 # Provided utilities
 from bonus.b2_distillation._teacher_loader import load_teacher
-from bonus.b2_distillation._train_utils import evaluate
+from bonus.b2_distillation._train_utils import evaluate, set_seed
 
 # Reuse data pipeline from main task 4.2
 from scripts.train_vit import get_dataloaders
@@ -112,7 +112,11 @@ def _plot_curves(
 
 def main() -> int:
     args = _parse_args()
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = (
+        "cuda" if torch.cuda.is_available()
+        else "mps" if torch.backends.mps.is_available()
+        else "cpu"
+    )
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"Device: {device}")
@@ -127,6 +131,7 @@ def main() -> int:
     criterion_eval = nn.CrossEntropyLoss()
 
     print(f"\n{'=' * 60}\n  Training student with distillation\n{'=' * 60}")
+    set_seed(args.seed)
     student_distill = build_student_vit(
         num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS
     )
@@ -152,6 +157,7 @@ def main() -> int:
     )
 
     print(f"\n{'=' * 60}\n  Training student baseline (no distillation)\n{'=' * 60}")
+    set_seed(args.seed)
     student_baseline = build_student_vit(
         num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS
     )

@@ -18,6 +18,7 @@ from torch import nn
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch.utils.data import DataLoader
+from tqdm.auto import tqdm
 
 from bonus.b2_distillation._train_utils import evaluate, set_seed
 from bonus.b2_distillation.distillation_loss import DistillationLoss
@@ -85,7 +86,56 @@ def train_student_with_distillation(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+
+    set_seed(seed)
+    student = student.to(device)
+    teacher = teacher.to(device)
+    teacher.eval()
+    for parameter in teacher.parameters():
+        parameter.requires_grad = False
+
+    criterion_train = DistillationLoss(alpha=alpha, temperature=temperature)
+    criterion_eval = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(epochs):
+        student.train()
+        running_loss = 0.0
+        num_examples = 0
+
+        for images, labels in tqdm(
+            train_loader, desc=f"Distill {epoch + 1}/{epochs}", leave=False
+        ):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+
+            with torch.no_grad():
+                teacher_logits = teacher(images)
+            student_logits = student(images)
+            loss = criterion_train(student_logits, teacher_logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * labels.size(0)
+            num_examples += labels.size(0)
+
+        scheduler.step()
+        train_loss = running_loss / num_examples
+        val_loss, val_acc = evaluate(student, val_loader, criterion_eval, device)
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(
+            f"Distill {epoch + 1}/{epochs}: train_loss={train_loss:.4f}, "
+            f"val_loss={val_loss:.4f}, val_acc={val_acc:.4f}"
+        )
+
+    return history
 
 
 # ======================================================================
@@ -128,4 +178,44 @@ def train_student_baseline(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+
+    set_seed(seed)
+    student = student.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(epochs):
+        student.train()
+        running_loss = 0.0
+        num_examples = 0
+
+        for images, labels in tqdm(
+            train_loader, desc=f"Baseline {epoch + 1}/{epochs}", leave=False
+        ):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+
+            loss = criterion(student(images), labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * labels.size(0)
+            num_examples += labels.size(0)
+
+        scheduler.step()
+        train_loss = running_loss / num_examples
+        val_loss, val_acc = evaluate(student, val_loader, criterion, device)
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(
+            f"Baseline {epoch + 1}/{epochs}: train_loss={train_loss:.4f}, "
+            f"val_loss={val_loss:.4f}, val_acc={val_acc:.4f}"
+        )
+
+    return history

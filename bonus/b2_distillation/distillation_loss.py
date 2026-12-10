@@ -98,4 +98,27 @@ class DistillationLoss(nn.Module):
                 ``teacher_logits`` не совпадают, или ``labels`` не 1D,
                 или размер батча в ``labels`` не совпадает с ``B``.
         """
-        pass
+        if (
+            student_logits.ndim != 2
+            or teacher_logits.ndim != 2
+            or student_logits.shape != teacher_logits.shape
+            or labels.ndim != 1
+            or labels.size(0) != student_logits.size(0)
+        ):
+            raise ValueError("Expected logits of matching shape (B, C) and labels of shape (B,)")
+
+        if self.alpha == 0.0:
+            return F.cross_entropy(student_logits, labels)
+
+        temperature = self.temperature
+        kl_loss = F.kl_div(
+            F.log_softmax(student_logits / temperature, dim=-1),
+            F.softmax(teacher_logits / temperature, dim=-1),
+            reduction="batchmean",
+        ) * temperature**2
+
+        if self.alpha == 1.0:
+            return kl_loss
+
+        ce_loss = F.cross_entropy(student_logits, labels)
+        return self.alpha * kl_loss + (1.0 - self.alpha) * ce_loss
