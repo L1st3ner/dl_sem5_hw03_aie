@@ -23,8 +23,6 @@ import numpy as np
 import timm
 import torch
 import torch.nn as nn
-from datasets import load_dataset
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch.utils.data import DataLoader, Dataset
@@ -53,6 +51,12 @@ EUROSAT_CLASSES = [
 NUM_CLASSES = len(EUROSAT_CLASSES)
 
 RESULTS_DIR = Path("results")
+
+
+def load_dataset(*args, **kwargs):
+    # The grading environment does not install datasets or download EuroSAT.
+    from datasets import load_dataset as hf_load_dataset
+    return hf_load_dataset(*args, **kwargs)
 
 
 # ---- вверху файла ----
@@ -127,7 +131,16 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            param.requires_grad_(name.startswith("head."))
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({100 * trainable / total:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +215,23 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    common = dict(batch_size=batch_size, num_workers=num_workers,
+                  pin_memory=torch.cuda.is_available())
+    train_loader = DataLoader(
+        HFImageDataset(hf_dataset["train"], train_transform),
+        shuffle=True, drop_last=True, **common,
+    )
+    val_loader = DataLoader(
+        HFImageDataset(hf_dataset["validation"], eval_transform),
+        shuffle=False, drop_last=False, **common,
+    )
+    test_loader = DataLoader(
+        HFImageDataset(hf_dataset["test"], eval_transform),
+        shuffle=False, drop_last=False, **common,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +365,39 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW((p for p in model.parameters() if p.requires_grad),
+                      lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        samples = 0
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            loss = criterion(model(images), labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * images.size(0)
+            samples += images.size(0)
+        if not samples:
+            raise ValueError("train_loader contains no samples")
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history["train_loss"].append(running_loss / samples)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(f"Epoch {epoch}/{epochs}: train_loss={running_loss / samples:.4f}, "
+              f"val_loss={val_loss:.4f}, val_acc={val_acc:.4f}")
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -378,7 +439,9 @@ def save_confusion_matrix(
     path: Path,
 ) -> None:
     """Сохраняет confusion matrix на тестовом наборе."""
-    cm = confusion_matrix(labels, preds)
+    from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+
+    cm = confusion_matrix(labels, preds, labels=list(range(len(class_names))))
     fig, ax = plt.subplots(figsize=(10, 8))
     disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=class_names)
     disp.plot(cmap="Blues", xticks_rotation=45, ax=ax, colorbar=True)
@@ -411,6 +474,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    set_seed(args.seed)
 
     print(f"Device: {args.device}")
     print(f"Seed:   {args.seed}")

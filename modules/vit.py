@@ -63,7 +63,14 @@ class PatchEmbedding(nn.Module):
             patch_size: Размер патча.
             d_model: Размерность эмбеддинга.
         """
-        pass
+        super().__init__()
+        if min(in_channels, patch_size, d_model) < 1:
+            raise ValueError("in_channels, patch_size and d_model must be positive")
+        self.in_channels = in_channels
+        self.patch_size = patch_size
+        self.d_model = d_model
+        self.proj = nn.Conv2d(in_channels, d_model, kernel_size=patch_size,
+                              stride=patch_size, padding=0)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Преобразует батч изображений в последовательность патч-эмбеддингов.
@@ -88,4 +95,11 @@ class PatchEmbedding(nn.Module):
         Raises:
             ValueError: Если ``H`` или ``W`` не делится на ``patch_size``.
         """
-        pass
+        h, w = x.shape[-2:]
+        p = self.patch_size
+        if h % p or w % p:
+            raise ValueError(
+                f"Image H={h}, W={w} must be divisible by patch_size={p}; "
+                f"remainders: H % P = {h % p}, W % P = {w % p}"
+            )
+        return self.proj(x).flatten(2).transpose(1, 2)
