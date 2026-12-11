@@ -52,3 +52,11 @@ $RECYCLE.BIN/
 *.log
 .env
 PAT.txt
+
+# NLP: caches and local experiment files
+.pytest_cache/
+.cache/
+*.pt
+*.pth
+*.safetensors
+results/nlp/smoke_*/

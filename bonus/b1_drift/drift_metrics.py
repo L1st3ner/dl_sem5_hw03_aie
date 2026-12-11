@@ -1,14 +1,4 @@
-"""Метрики расстояния между распределениями для детекции дрифта.
-
-Реализуемые метрики:
-    mmd_rbf                    — квадрат MMD с RBF-ядром (задание B1.1a).
-    cosine_centroid_distance   — косинусное расстояние между центроидами (задание B1.1b).
-    sliced_wasserstein_distance — Sliced Wasserstein-1 (задание B1.1c).
-
-Вспомогательные функции (уже реализованы):
-    _pairwise_squared_distances — матрица квадратов евклидовых расстояний.
-    _quantile_resample          — линейная интерполяция по квантильной сетке.
-"""
+"""Бонус B1.1: MMD² с RBF-ядром, cosine centroid distance и sliced Wasserstein-1."""
 
 from __future__ import annotations
 
@@ -16,8 +6,11 @@ import torch
 import torch.nn.functional as F
 
 
+def _validate_samples(X: torch.Tensor, Y: torch.Tensor) -> None:
+    if X.ndim != 2 or Y.ndim != 2 or X.size(1) != Y.size(1) or X.size(0) < 1 or Y.size(0) < 1:
+        raise ValueError(f"Expected nonempty (N, D), (M, D) samples, got {tuple(X.shape)}, {tuple(Y.shape)}")
 # ======================================================================
-# Вспомогательные функции (НЕ ИЗМЕНЯТЬ)
+# Вспомогательные функции расстояний и интерполяции
 # ======================================================================
 
 def _pairwise_squared_distances(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -25,7 +18,6 @@ def _pairwise_squared_distances(a: torch.Tensor, b: torch.Tensor) -> torch.Tenso
 
     Использует тождество ||x − y||² = ||x||² + ||y||² − 2x·y
     и зажимает результат снизу нулём для защиты от ошибок округления.
-
     Args:
         a: Тензор формы ``(N, D)``.
         b: Тензор формы ``(M, D)``.
@@ -37,8 +29,6 @@ def _pairwise_squared_distances(a: torch.Tensor, b: torch.Tensor) -> torch.Tenso
     b_sq = (b * b).sum(dim=1, keepdim=True).T     # (1, M)
     cross = a @ b.T                                # (N, M)
     return (a_sq + b_sq - 2.0 * cross).clamp_min(0.0)
-
-
 # ======================================================================
 # Задание B1.1a. MMD с RBF-ядром
 # ======================================================================
@@ -48,64 +38,38 @@ def mmd_rbf(
     Y: torch.Tensor,
     gamma: float | None = None,
 ) -> torch.Tensor:
-    """Квадрат Maximum Mean Discrepancy с гауссовым (RBF) ядром.
+    """Вычисляет MMD² как средние RBF-ядер по всем парам, включая диагональ.
 
-    Формула:
-        MMD²(X, Y) = E[k(x,x')] − 2·E[k(x,y)] + E[k(y,y')],
-        где k(a, b) = exp(−γ·||a − b||²).
-
-    Median heuristic (при ``gamma is None``):
-        1. Объединить X и Y: ``Z = concat(X, Y)``.
-        2. Вычислить попарные квадраты расстояний в Z.
-        3. Взять медиану **верхнего треугольника** (без диагонали).
-        4. ``γ = 1 / (2 · median)``. Если медиана равна 0 — ``γ = 1.0``.
-
-    Подсказка: используйте ``_pairwise_squared_distances`` для вычисления
-    матриц расстояний.
-
-    Args:
-        X: Выборка формы ``(N, D)``.
-        Y: Выборка формы ``(M, D)``.
-        gamma: Ширина ядра. ``None`` — использовать median heuristic.
-
-    Returns:
-        Скаляр (0-d тензор).
-
-    Raises:
-        ValueError: Если X или Y не 2D, размерности не совпадают,
-            или выборка пуста.
+    При ``gamma=None`` применяется median heuristic по строгому верхнему
+    треугольнику расстояний объединённой выборки. Нулевая медиана даёт gamma=1.
+    Входы: непустые ``(N, D)`` и ``(M, D)``; результат — скалярный тензор.
+    Несогласованные формы вызывают ``ValueError``.
     """
-    pass
-
-
+    _validate_samples(X, Y)
+    if gamma is None:
+        combined = torch.cat((X, Y), dim=0)
+        distances = _pairwise_squared_distances(combined, combined)
+        rows, cols = torch.triu_indices(
+            combined.size(0), combined.size(0), offset=1, device=X.device
+        )
+        median = distances[rows, cols].median()
+        gamma = 1.0 / (2.0 * median) if median.item() > 0 else 1.0
+    k_xx = torch.exp(-gamma * _pairwise_squared_distances(X, X))
+    k_xy = torch.exp(-gamma * _pairwise_squared_distances(X, Y))
+    k_yy = torch.exp(-gamma * _pairwise_squared_distances(Y, Y))
+    return k_xx.mean() - 2.0 * k_xy.mean() + k_yy.mean()
 # ======================================================================
 # Задание B1.1b. Косинусное расстояние между центроидами
 # ======================================================================
 
 def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
-    """Косинусное расстояние между центроидами (средними) выборок.
+    """Возвращает ``1 - cos(mean(X), mean(Y))`` с eps=1e-12.
 
-    Формула:
-        d(X, Y) = 1 − cos(μ_X, μ_Y),
-
-    где μ_X = mean(X, dim=0), μ_Y = mean(Y, dim=0).
-
-    Подсказка: используйте ``F.cosine_similarity`` с ``eps=1e-12``.
-
-    Args:
-        X: Выборка формы ``(N, D)``.
-        Y: Выборка формы ``(M, D)``.
-
-    Returns:
-        Скаляр (0-d тензор) в диапазоне ``[0, 2]``.
-
-    Raises:
-        ValueError: Если X или Y не 2D, размерности не совпадают,
-            или выборка пуста.
+    Входы — непустые двумерные выборки с одинаковым числом признаков.
+    Несогласованные формы вызывают ``ValueError``.
     """
-    pass
-
-
+    _validate_samples(X, Y)
+    return 1.0 - F.cosine_similarity(X.mean(dim=0), Y.mean(dim=0), dim=0, eps=1e-12)
 # ======================================================================
 # Задание B1.1c. Sliced Wasserstein Distance
 # ======================================================================
@@ -116,38 +80,32 @@ def sliced_wasserstein_distance(
     n_projections: int = 100,
     seed: int | None = None,
 ) -> torch.Tensor:
-    """Монте-Карло оценка Sliced Wasserstein-1 расстояния.
+    """Оценивает Wasserstein-1 по случайным единичным направлениям.
 
-    Алгоритм:
-        1. Сгенерировать ``n_projections`` случайных направлений
-           на единичной сфере S^{D−1} (через нормализацию N(0, I)).
-           Если ``seed is not None`` — создать отдельный
-           ``torch.Generator`` с этим seed (не затрагивая глобальный RNG).
-        2. Спроецировать X и Y на каждое направление (матричное
-           умножение) → одномерные выборки.
-        3. Отсортировать проекции вдоль оси выборок.
-        4. Если размеры выборок различаются — привести обе к общей
-           квантильной сетке размера ``max(N, M)`` через
-           ``_quantile_resample``.
-        5. Wasserstein-1 между одномерными отсортированными выборками
-           одного размера = среднее абсолютной разности.
-        6. Усреднить по всем направлениям.
-
-    Args:
-        X: Выборка формы ``(N, D)``.
-        Y: Выборка формы ``(M, D)``.
-        n_projections: Число случайных направлений.
-        seed: Seed для генератора направлений (опционально).
-
-    Returns:
-        Неотрицательный скаляр (0-d тензор).
-
-    Raises:
-        ValueError: Если X или Y не 2D, размерности не совпадают,
-            выборка пуста или ``n_projections < 1``.
+    Проекции сортируются; разные размеры выборок выравниваются линейной
+    интерполяцией на общей квантильной сетке. Результат — средняя абсолютная
+    разность проекций. При заданном seed используется локальный Generator,
+    сохраняющий глобальное состояние RNG. Устройства и dtype соответствуют X.
     """
-    pass
-
+    _validate_samples(X, Y)
+    if n_projections < 1:
+        raise ValueError(f"n_projections must be >= 1, got {n_projections}")
+    generator = None
+    if seed is not None:
+        generator = torch.Generator(device=X.device).manual_seed(int(seed))
+    directions = torch.randn(
+        n_projections, X.size(1), generator=generator, device=X.device, dtype=X.dtype
+    )
+    directions = directions / directions.norm(dim=1, keepdim=True).clamp_min(1e-12)
+    x_sorted = (X @ directions.T).sort(dim=0).values
+    y_sorted = (Y @ directions.T).sort(dim=0).values
+    if X.size(0) != Y.size(0):
+        grid = torch.linspace(
+            0.0, 1.0, steps=max(X.size(0), Y.size(0)), device=X.device, dtype=X.dtype
+        )
+        x_sorted = _quantile_resample(x_sorted, grid)
+        y_sorted = _quantile_resample(y_sorted, grid)
+    return (x_sorted - y_sorted).abs().mean()
 
 def _quantile_resample(
     sorted_values: torch.Tensor,
@@ -161,7 +119,6 @@ def _quantile_resample(
     Args:
         sorted_values: Тензор ``(S, K)`` — каждый столбец отсортирован.
         quantile_grid: Тензор ``(T,)`` со значениями в ``[0, 1]``.
-
     Returns:
         Тензор ``(T, K)``.
     """
@@ -178,7 +135,6 @@ def _quantile_resample(
 
     left = indices - 1
     right = indices
-
     left_pos = source_positions[left]
     right_pos = source_positions[right]
 
