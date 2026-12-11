@@ -64,7 +64,22 @@ def scaled_dot_product_attention(
         Используйте отрицательные индексы осей (``-1``, ``-2``) и
         ``torch.matmul`` вместо фиксированных индексов.
     """
-    pass
+    d_k = query.size(-1)
+
+    scores = torch.matmul(query, key.transpose(-2, -1))
+    scores = scores.divide(math.sqrt(d_k))
+
+    if mask is not None:
+        scores = scores.masked_fill(~mask, value=torch.finfo(scores.dtype).min)
+
+    weights = F.softmax(scores, dim=-1)
+
+    if mask is not None:
+        weights = weights.masked_fill(~mask, 0.0)
+
+    outputs = torch.matmul(weights, value)
+
+    return outputs, weights
 
 
 # ======================================================================
@@ -109,7 +124,19 @@ class MultiHeadAttention(nn.Module):
             d_model: Размерность модели.
             num_heads: Количество голов внимания.
         """
-        pass
+        if d_model % num_heads != 0:
+            raise ValueError("d_model must be dividable by num_heads!")
+
+        super().__init__()
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = self.d_model // self.num_heads
+
+        self.w_q = nn.Linear(d_model, d_model, bias=True)
+        self.w_k = nn.Linear(d_model, d_model, bias=True)
+        self.w_v = nn.Linear(d_model, d_model, bias=True)
+        self.w_o = nn.Linear(d_model, d_model, bias=True)
 
     def forward(
         self,
@@ -156,4 +183,22 @@ class MultiHeadAttention(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len_q, d_model)``.
         """
-        pass
+        batch_size, _, _ = query.shape
+
+        Q: torch.Tensor = self.w_q(query)
+        K: torch.Tensor = self.w_k(key)
+        V: torch.Tensor = self.w_v(value)
+
+        Q = Q.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+        K = K.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+        V = V.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+
+        if mask is not None:
+            mask = mask.unsqueeze(1)
+
+        outputs, _ = scaled_dot_product_attention(Q, K, V, mask)
+        outputs = (
+            outputs.transpose(1, 2).contiguous().view(batch_size, -1, self.d_model)
+        )
+
+        return self.w_o(outputs)
