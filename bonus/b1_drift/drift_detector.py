@@ -100,7 +100,27 @@ class DriftDetector:
                 ``window_size`` сэмплов, или для адаптивного порога
                 нужно ``>= 2 * window_size`` сэмплов.
         """
-        pass
+        if reference.dim() != 2 or reference.size(0) < self.window_size:
+            raise ValueError("reference must be 2D with >= window_size rows")
+        if self.threshold is not None:
+            fitted_threshold = float(self.threshold)
+        else:
+            n_windows = reference.size(0) // self.window_size
+            if n_windows < 2:
+                raise ValueError("Adaptive threshold needs >= 2 windows")
+            windows = reference[:n_windows * self.window_size].split(
+                self.window_size
+            )
+            distances = torch.tensor([
+                self._compute_distance(windows[i], windows[j])
+                for i in range(n_windows)
+                for j in range(i + 1, n_windows)
+            ])
+            fitted_threshold = float(
+                (distances.mean() + 3.0 * distances.std(unbiased=False)).item()
+            )
+        self._reference = reference
+        self._fitted_threshold = fitted_threshold
 
     # ------------------------------------------------------------------
     # Задание B1.3b — detect
@@ -136,4 +156,23 @@ class DriftDetector:
             ValueError: Если ``stream`` не 2D или размерности
                 не совпадают с референсом.
         """
-        pass
+        if self._reference is None or self._fitted_threshold is None:
+            raise RuntimeError("Detector is not fitted. Call fit() first.")
+        if stream.dim() != 2 or stream.size(1) != self._reference.size(1):
+            raise ValueError("stream must be 2D with matching features")
+        distances = []
+        drift_index = None
+        for start in range(
+            0, stream.size(0) - self.window_size + 1, self.step
+        ):
+            window = stream[start:start + self.window_size]
+            distance = self._compute_distance(window, self._reference)
+            distances.append(distance)
+            if distance > self._fitted_threshold and drift_index is None:
+                drift_index = start
+        return {
+            "drift_detected": drift_index is not None,
+            "drift_index": drift_index,
+            "distances": distances,
+            "threshold": self._fitted_threshold,
+        }
