@@ -60,3 +60,5 @@ PAT.txt
 *.pth
 *.safetensors
 results/nlp/smoke_*/
+# Контрольная точка ViT требуется для задания 4.3.
+!results/model.pt

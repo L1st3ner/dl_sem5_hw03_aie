@@ -1,7 +1,7 @@
-# ДЗ 3. Transformer: общая часть, NLP и детекция дрифта
+# ДЗ 3. Transformer: классификация текста и изображений
 
-**ИСУ: 465430.** Вариант практической части — **4N (NLP)**,
-бонус — **B1 (`b1_drift`)**. Реализованы разделы 1–3, 4.1N–4.3N и B1.1–B1.3.
+**ИСУ: 465430.** Бонус — **B1 (`b1_drift`)**. Реализованы разделы 1–3,
+4.1–4.3 (ViT), 4.1N–4.3N (NLP) и B1.1–B1.3.
 
 Условия: [общая часть](docs/homework.md), [NLP](docs/homework_nlp.md),
 [B1](docs/bonus/b1_drift.md). Исходный репозиторий задания:
@@ -15,12 +15,15 @@
 | 1.3–1.5: позиционные кодировки, padding, эмбеддинги | [modules/embeddings.py](modules/embeddings.py) |
 | 2.1–2.2: scaled dot-product и multi-head attention | [modules/attention.py](modules/attention.py) |
 | 3.1–3.2: pre-norm Transformer encoder | [modules/transformer.py](modules/transformer.py) |
+| 4.1: проекция патчей изображения | [modules/vit.py](modules/vit.py) |
+| 4.2: EuroSAT, предобученная ViT и обучение | [scripts/train_vit.py](scripts/train_vit.py) |
+| 4.3: обучение и результаты ViT | [метрики](results/metrics.json), [матрица ошибок](results/confusion_matrix.png) |
 | 4.1N: классификатор на собственном энкодере | [modules/text_classifier.py](modules/text_classifier.py) |
 | 4.2N: загрузка данных, rubert-tiny2, цикл обучения | [scripts/train_text.py](scripts/train_text.py) |
 | 4.3N: результаты и анализ | [results/nlp/report.md](results/nlp/report.md) |
 | B1.1–B1.3: метрики, извлечение эмбеддингов, детектор | [bonus/b1_drift](bonus/b1_drift/) |
 
-## Результаты экспериментов
+## Эксперименты с MASSIVE
 
 MASSIVE (ru), 18 сценариев. Все три режима обучены на полном train в течение
 10 эпох с batch size 64, max_len 64, mean pooling и seed 42.
@@ -38,6 +41,32 @@ MASSIVE (ru), 18 сценариев. Все три режима обучены �
 с метриками с точностью 1e-6.
 Подробное сравнение, графики и три примера ошибок включены в
 [отчёт](results/nlp/report.md).
+
+## Эксперимент с EuroSAT
+
+Предобученная `vit_tiny_patch16_224`, 10 классов. Энкодер заморожен,
+обучается линейная голова. Использованы полные сплиты train/validation/test:
+16 200 / 5 400 / 5 400 изображений. Настройки: 10 эпох, batch size 64,
+изображения 224×224, AdamW с lr=1e-3 и weight_decay=0.01,
+CosineAnnealingLR с T_max=10, seed 42, CPU, num_workers=0.
+Версии библиотек: PyTorch 2.14.1, torchvision 0.29.1, timm 1.0.30.
+
+| Test accuracy | Test loss | Время обучения, сек | Обучаемых параметров | Всего параметров |
+|---:|---:|---:|---:|---:|
+| 93.59% | 0.192514 | 1328.3 | 1 930 | 5 526 346 |
+
+Артефакты: [метрики](results/metrics.json),
+[кривые обучения](results/loss_curve.png),
+[матрица ошибок](results/confusion_matrix.png),
+[веса модели](results/model.pt).
+
+Повторная оценка сохранённой модели дала 5 054 правильных ответа из 5 400
+и ту же accuracy, что указана в `metrics.json`.
+Самая частая путаница — River → Highway (31 ошибка) и Highway → River
+(22 ошибки): оба класса часто представлены узкими протяжёнными объектами
+на фоне растительности. PermanentCrop → HerbaceousVegetation встречается
+18 раз; эти типы растительного покрова могут иметь близкие цвет и текстуру
+на исходных RGB-снимках 64×64, а увеличение до 224×224 не добавляет деталей.
 
 ## Окружение и воспроизведение
 
@@ -67,7 +96,16 @@ python -m scripts.train_text --model pretrained --unfreeze-backbone --device cpu
 
 Команды выполняются последовательно. Параметр `--device mps` позволяет
 использовать доступный Apple GPU; результаты в отчёте получены на CPU.
-Веса моделей в артефакты не сохраняются.
+Веса NLP-моделей в артефакты не сохраняются.
+
+Воспроизведение эксперимента с EuroSAT в том же окружении:
+
+```bash
+python -m scripts.train_vit --epochs 10 --batch-size 64 --lr 1e-3 --img-size 224 --seed 42 --device cpu --num-workers 0
+```
+
+Результаты ViT записываются непосредственно в `results/`, включая
+`model.pt`; результаты NLP находятся отдельно в `results/nlp/`.
 
 ## Проверки
 
@@ -76,9 +114,11 @@ python -m pytest -q
 python -m scripts.check_nlp_results --with-dataset
 ```
 
-Пройдены 69 локальных тестов. Проверяются токенизация, позиционные кодировки,
+Пройдены 80 локальных тестов. Проверяются токенизация, позиционные кодировки,
 маски, градиенты, совпадение attention и encoder-блока с PyTorch,
 заморозка параметров, воспроизводимость обучения и численные свойства B1.
+Для CV проверяются проекция патчей по независимой формуле, преобразования
+изображений, загрузчики EuroSAT и цикл обучения классификатора.
 Изолированные тесты загрузчиков и предобученного классификатора используют
 небольшие тестовые HF-объекты и не требуют скачивания модели.
 
