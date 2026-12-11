@@ -39,7 +39,7 @@
   "test_loss": 0.3890871619248278,
   "num_trainable_params": 29199402,
   "total_params": 29199402,
-  "training_time_sec": 46.0,
+  "training_time_sec": 46.6,
   "config": {
     "model": "pretrained",
     "run_name": "finetune",
