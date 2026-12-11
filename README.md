@@ -1,120 +1,140 @@
-# Глубокое обучение, ДЗ 3: Embeddings, Attention, Transformer, ViT
+# ДЗ 3. Transformer: классификация текста и изображений
 
-В данной работе требуется с нуля реализовать ключевые компоненты архитектуры Transformer (токенизация, позиционные кодировки, механизм внимания, encoder) и Vision Transformer, а затем применить их к практической задаче — fine-tuning предобученной ViT-Tiny на спутниковых снимках EuroSAT. Вы на практике разберётесь, как attention обрабатывает последовательности произвольной природы (текст, SMILES, патчи изображений) и почему transfer learning стал стандартом в современном DL.
+**ИСУ: 465430.** Бонус — **B1 (`b1_drift`)**. Реализованы разделы 1–3,
+4.1–4.3 (ViT), 4.1N–4.3N (NLP) и B1.1–B1.3.
 
-Дополнительно предлагается одно из четырёх бонусных заданий: детекция дрифта эмбеддингов, knowledge distillation ViT, регрессия свойств молекул по SMILES или multi-task learning на спутниковых снимках.
+Условия: [общая часть](docs/homework.md), [NLP](docs/homework_nlp.md),
+[B1](docs/bonus/b1_drift.md). Исходный репозиторий задания:
+[L1st3ner/dl_sem5_hw03_aie](https://github.com/L1st3ner/dl_sem5_hw03_aie).
 
-Реализация должна строго соответствовать заданным сигнатурам классов и функций. Проверка корректности решений (численное совпадение с эталонной реализацией, формы тензоров, граничные случаи) осуществляется автоматически с помощью GitHub Actions.
+## Структура решения
 
-## Структура репозитория
+| Задания | Реализация |
+|---|---|
+| 1.1–1.2: BPE и SMILES-токенизация | [modules/tokenization.py](modules/tokenization.py) |
+| 1.3–1.5: позиционные кодировки, padding, эмбеддинги | [modules/embeddings.py](modules/embeddings.py) |
+| 2.1–2.2: scaled dot-product и multi-head attention | [modules/attention.py](modules/attention.py) |
+| 3.1–3.2: pre-norm Transformer encoder | [modules/transformer.py](modules/transformer.py) |
+| 4.1: проекция патчей изображения | [modules/vit.py](modules/vit.py) |
+| 4.2: EuroSAT, предобученная ViT и обучение | [scripts/train_vit.py](scripts/train_vit.py) |
+| 4.3: обучение и результаты ViT | [метрики](results/metrics.json), [матрица ошибок](results/confusion_matrix.png) |
+| 4.1N: классификатор на собственном энкодере | [modules/text_classifier.py](modules/text_classifier.py) |
+| 4.2N: загрузка данных, rubert-tiny2, цикл обучения | [scripts/train_text.py](scripts/train_text.py) |
+| 4.3N: результаты и анализ | [results/nlp/report.md](results/nlp/report.md) |
+| B1.1–B1.3: метрики, извлечение эмбеддингов, детектор | [bonus/b1_drift](bonus/b1_drift/) |
 
+## Эксперименты с MASSIVE
+
+MASSIVE (ru), 18 сценариев. Все три режима обучены на полном train в течение
+10 эпох с batch size 64, max_len 64, mean pooling и seed 42.
+Обучение выполнено на CPU Mac с Apple Silicon; num_workers=0.
+
+| Режим | Test accuracy | Время обучения, сек | Обучаемых параметров |
+|---|---:|---:|---:|
+| scratch | 83.73% | 56.9 | 10 997 778 |
+| frozen | 83.39% | 61.2 | 5 634 |
+| finetune | 89.68% | 189.8 | 29 199 402 |
+
+В каждой папке `results/nlp/{scratch,frozen,finetune}/` находятся
+`metrics.json`, `loss_curve.png`, `confusion_matrix.png` и `predictions.csv`.
+Каждый CSV содержит 2 974 уникальных test id; accuracy по CSV совпадает
+с метриками с точностью 1e-6.
+Подробное сравнение, графики и три примера ошибок включены в
+[отчёт](results/nlp/report.md).
+
+## Эксперимент с EuroSAT
+
+Предобученная `vit_tiny_patch16_224`, 10 классов. Энкодер заморожен,
+обучается линейная голова. Использованы полные сплиты train/validation/test:
+16 200 / 5 400 / 5 400 изображений. Настройки: 10 эпох, batch size 64,
+изображения 224×224, AdamW с lr=1e-3 и weight_decay=0.01,
+CosineAnnealingLR с T_max=10, seed 42, CPU, num_workers=0.
+Версии библиотек: PyTorch 2.14.1, torchvision 0.29.1, timm 1.0.30.
+
+| Test accuracy | Test loss | Время обучения, сек | Обучаемых параметров | Всего параметров |
+|---:|---:|---:|---:|---:|
+| 93.59% | 0.192514 | 1328.3 | 1 930 | 5 526 346 |
+
+Артефакты: [метрики](results/metrics.json),
+[кривые обучения](results/loss_curve.png),
+[матрица ошибок](results/confusion_matrix.png),
+[веса модели](results/model.pt).
+
+Повторная оценка сохранённой модели дала 5 054 правильных ответа из 5 400
+и ту же accuracy, что указана в `metrics.json`.
+Самая частая путаница — River → Highway (31 ошибка) и Highway → River
+(22 ошибки): оба класса часто представлены узкими протяжёнными объектами
+на фоне растительности. PermanentCrop → HerbaceousVegetation встречается
+18 раз; эти типы растительного покрова могут иметь близкие цвет и текстуру
+на исходных RGB-снимках 64×64, а увеличение до 224×224 не добавляет деталей.
+
+## Окружение и воспроизведение
+
+Python 3.13. Зависимости для macOS перечислены в
+[requirements-nlp-macos.txt](requirements-nlp-macos.txt).
+Установка в виртуальное окружение:
+
+```bash
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-nlp-macos.txt
 ```
-modules/                # Основные компоненты (разделы 1-4): реализуете вы
-├── tokenization.py     # BPE, SMILES токенизаторы
-├── embeddings.py       # Positional encoding, collate, embedding pipeline
-├── attention.py        # Scaled dot-product, Multi-Head Attention
-├── transformer.py      # Transformer encoder
-└── vit.py              # Patch Embedding
 
-bonus/                  # Бонусные задания
-├── b1_drift/
-├── b2_distillation/
-├── b3_smiles/
-└── b4_multitask/
+Токенизатор, датасет и предобученные веса загружаются основным скриптом
+при первом запуске и затем используются из кэша `.cache/huggingface`.
 
-scripts/                # Запускающие скрипты для обучения
-results/                # Артефакты обучения
-docs/                   # Тексты заданий
-├── homework.md         # Основное задание (разделы 1-4)
-└── bonus/              # Бонусные варианты
+Воспроизведение трёх полных экспериментов с настройками отчёта:
 
-dl_sem5_hw03_aie.ipynb  # Colab-ноутбук для обучения с GPU
-student.json            # Ваш ИСУ и выбранный бонусный вариант
+```bash
+export HF_HOME="$PWD/.cache/huggingface"
+export MPLCONFIGDIR="$PWD/.cache/matplotlib"
+
+python -m scripts.train_text --model scratch --device cpu --num-workers 0
+python -m scripts.train_text --model pretrained --device cpu --num-workers 0
+python -m scripts.train_text --model pretrained --unfreeze-backbone --device cpu --num-workers 0
 ```
 
-## Задания
+Команды выполняются последовательно. Параметр `--device mps` позволяет
+использовать доступный Apple GPU; результаты в отчёте получены на CPU.
+Веса NLP-моделей в артефакты не сохраняются.
 
-- **Основная часть** (обязательная, 20 баллов): [docs/homework.md](docs/homework.md)
-- **Бонусная часть** (на выбор, +4 балла): [docs/bonus/README.md](docs/bonus/README.md)
+Воспроизведение эксперимента с EuroSAT в том же окружении:
 
-## Как выполнять работу
-
-Перед началом работы необходимо создать свою копию репозитория:
-1. Сделать **Fork** репозитория для создания своего репозитория.
-2. Клонировать свою копию локально:
-```
-git clone https://github.com/USERNAME/dl_sem5_hw03_aie.git
-cd dl_sem5_hw03_aie
-```
-3. Добавить основной template-репозиторий как дополнительный remote, чтобы можно было создавать Pull Request
-```
-git remote add upstream https://github.com/L1st3ner/dl_sem5_hw03_aie.git
-git fetch upstream
-```
-4. Создать ветку для решения задания и работать в ней:
-```
-git checkout -b my_solution
-```
-5. Заполнить пропущенные реализации. В файл `student.json` записать свой номер ИСУ и вариант бонусного задания, если вы планируете его делать.
-6. После выполнения задания коммитить и пушить изменения в свой репозиторий:
-```
-git add .
-git commit -m "Homework solution"
-git push origin my_solution
+```bash
+python -m scripts.train_vit --epochs 10 --batch-size 64 --lr 1e-3 --img-size 224 --seed 42 --device cpu --num-workers 0
 ```
 
-7. Обучение модели и генерация артефактов:
+Результаты ViT записываются непосредственно в `results/`, включая
+`model.pt`; результаты NLP находятся отдельно в `results/nlp/`.
 
-    **7.1 Если у вас нет собственного GPU:**
+## Проверки
 
-    7.1.1. Создать **Fine-Grained** Personal Access Token на GitHub и сохранить токен в Colab Secrets.
+```bash
+python -m pytest -q
+python -m scripts.check_nlp_results --with-dataset
+```
 
-            GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token
-            - Repository access: Only select repositories → выбрать свой форк
-            - Permissions → Contents: Read and Write
+Пройдены 80 локальных тестов. Проверяются токенизация, позиционные кодировки,
+маски, градиенты, совпадение attention и encoder-блока с PyTorch,
+заморозка параметров, воспроизводимость обучения и численные свойства B1.
+Для CV проверяются проекция патчей по независимой формуле, преобразования
+изображений, загрузчики EuroSAT и цикл обучения классификатора.
+Изолированные тесты загрузчиков и предобученного классификатора используют
+небольшие тестовые HF-объекты и не требуют скачивания модели.
 
-    7.1.2. Открыть `dl_sem5_hw03_aie.ipynb` в Google Colab.
+Валидатор результатов сверяет конфигурацию, длины историй, test id и метки,
+accuracy по CSV и пороги качества. Анализ ошибок с текстами test сохраняется
+в [results/nlp/error_analysis.json](results/nlp/error_analysis.json).
+Без `--with-dataset` валидатор использует только стандартную библиотеку Python.
 
-    7.1.3. Последовательно выполнить необходимые ячейки ноутбука с использованием GPU.
+Сокращённая проверка трёх режимов на 512/256/256 примерах:
 
-    7.1.4. Если при выполнении возникают ошибки:
-    - Сначала подтянуть изменения, запушенные из Colab, на локальную машину:
-        ```
-        git pull origin my_solution
-        ```
-    - Локально исправить код
-    - Запушить исправления:
-        ```
-        git add . && git commit -m "fix" && git push origin my_solution
-        ```
-    - В Colab выполнить ячейку `!git pull origin my_solution`
-    - Перезапустить нужные ячейки
+```bash
+python -m scripts.train_text --model scratch --fast --device cpu --num-workers 0 --run-name smoke_scratch
+python -m scripts.train_text --model pretrained --fast --device cpu --num-workers 0 --run-name smoke_frozen
+python -m scripts.train_text --model pretrained --unfreeze-backbone --fast --device cpu --num-workers 0 --run-name smoke_finetune
+```
 
-    7.1.5. После успешного обучения выполнить ячейку сохранения артефактов — она запушит `results/` в ваш форк.
-
-    > После того как Colab запушил `results/` в ваш форк, не забудьте подтянуть эти изменения на локальную машину перед дальнейшей работой:
-    > ```
-    > git pull origin my_solution
-    > ```
-
-    **7.2 Если у вас есть собственный GPU:**
-
-    7.2.1. Запустить обучение ViT локально:
-    ```
-    python -m scripts.train_vit --epochs 10 --batch-size 64 --lr 1e-3
-    ```
-    7.2.2. После успешного обучения запушить `results/` в ваш форк:
-    ```
-    git add results/
-    git commit -m "Add training artifacts"
-    git push origin my_solution
-    ```
-    7.2.3. Для бонусных заданий, требующих GPU, локально обучение запускается аналогичным образом.
-
-8. Создать Pull Request из ветки `my_solution` вашего форка в `upstream/main` для запуска автотестов.
-9. Дождаться результатов CI. Если тесты прошли, всё хорошо.
-
-## Оценивание
-
-Автотесты запускаются в CI/CD на каждый PR. Таблица с итоговыми баллами
-доступна у преподавателя.
+Её артефакты сохраняются отдельно в `results/nlp/smoke_*/` и не входят
+в результаты полных экспериментов. Бонус B1 проверяется тестами без обучения;
+описание реализации приведено в [docs/bonus/README.md](docs/bonus/README.md).
