@@ -78,9 +78,7 @@ def mmd_rbf(
     if X.dim() != 2 or Y.dim() != 2:
         raise ValueError("X and Y must be 2D tensors")
     if X.size(1) != Y.size(1):
-        raise ValueError(
-            f"Feature dims differ: {X.size(1)} vs {Y.size(1)}"
-        )
+        raise ValueError(f"Feature dims differ: {X.size(1)} vs {Y.size(1)}")
     if X.size(0) < 1 or Y.size(0) < 1:
         raise ValueError("X and Y must be non-empty")
 
@@ -88,9 +86,7 @@ def mmd_rbf(
         Z = torch.cat([X, Y], dim=0)
         dist_z = _pairwise_squared_distances(Z, Z)
         n = Z.size(0)
-        upper_mask = torch.triu(
-            torch.ones(n, n, dtype=torch.bool, device=Z.device), diagonal=1
-        )
+        upper_mask = torch.triu(torch.ones(n, n, dtype=torch.bool, device=Z.device), diagonal=1)
         median = dist_z[upper_mask].median().item()
         gamma_value = 1.0 / (2.0 * median) if median > 0.0 else 1.0
     else:
@@ -130,9 +126,7 @@ def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
     if X.dim() != 2 or Y.dim() != 2:
         raise ValueError("X and Y must be 2D tensors")
     if X.size(1) != Y.size(1):
-        raise ValueError(
-            f"Feature dims differ: {X.size(1)} vs {Y.size(1)}"
-        )
+        raise ValueError(f"Feature dims differ: {X.size(1)} vs {Y.size(1)}")
     if X.size(0) < 1 or Y.size(0) < 1:
         raise ValueError("X and Y must be non-empty")
 
@@ -184,9 +178,7 @@ def sliced_wasserstein_distance(
     if X.dim() != 2 or Y.dim() != 2:
         raise ValueError("X and Y must be 2D tensors")
     if X.size(1) != Y.size(1):
-        raise ValueError(
-            f"Feature dims differ: {X.size(1)} vs {Y.size(1)}"
-        )
+        raise ValueError(f"Feature dims differ: {X.size(1)} vs {Y.size(1)}")
     if X.size(0) < 1 or Y.size(0) < 1:
         raise ValueError("X and Y must be non-empty")
     if n_projections < 1:
@@ -195,10 +187,7 @@ def sliced_wasserstein_distance(
     d = X.size(1)
     if seed is not None:
         generator = torch.Generator(device=X.device).manual_seed(int(seed))
-        theta = torch.randn(
-            n_projections, d, generator=generator,
-            device=X.device, dtype=X.dtype,
-        )
+        theta = torch.randn(n_projections, d, generator=generator, device=X.device, dtype=X.dtype)
     else:
         theta = torch.randn(n_projections, d, device=X.device, dtype=X.dtype)
     theta = theta / theta.norm(dim=1, keepdim=True).clamp_min(1e-12)
@@ -208,9 +197,7 @@ def sliced_wasserstein_distance(
 
     n, m = proj_x.size(0), proj_y.size(0)
     if n != m:
-        grid = torch.linspace(
-            0.0, 1.0, steps=max(n, m), device=X.device, dtype=X.dtype
-        )
+        grid = torch.linspace(0.0, 1.0, steps=max(n, m), device=X.device, dtype=X.dtype)
         proj_x = _quantile_resample(proj_x, grid)
         proj_y = _quantile_resample(proj_y, grid)
 

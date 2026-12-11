@@ -206,21 +206,8 @@ class TransformerEncoder(nn.Module):
             pad_idx: Индекс паддинг-токена.
         """
         super().__init__()
-        self.embedding = TokenEmbeddingPipeline(
-            vocab_size=vocab_size,
-            d_model=d_model,
-            max_len=max_len,
-            pos_encoding="sinusoidal",
-            dropout=dropout,
-            layer_norm=True,
-            pad_idx=pad_idx,
-        )
-        self.layers = nn.ModuleList(
-            [
-                TransformerEncoderBlock(d_model, num_heads, d_ff, dropout)
-                for _ in range(num_layers)
-            ]
-        )
+        self.embedding = TokenEmbeddingPipeline(vocab_size=vocab_size, d_model=d_model, max_len=max_len, pos_encoding="sinusoidal", dropout=dropout, layer_norm=True, pad_idx=pad_idx)
+        self.layers = nn.ModuleList([TransformerEncoderBlock(d_model, num_heads, d_ff, dropout) for _ in range(num_layers)])
         self.final_norm = nn.LayerNorm(d_model)
 
     def forward(

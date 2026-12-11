@@ -53,9 +53,7 @@ def extract_embeddings(
         ValueError: Если ``pooling`` не из ``{"mean", "cls"}``.
     """
     if pooling not in _VALID_POOLING:
-        raise ValueError(
-            f"pooling must be one of {sorted(_VALID_POOLING)}, got {pooling!r}"
-        )
+        raise ValueError(f"pooling must be one of {sorted(_VALID_POOLING)}, got {pooling!r}")
 
     was_training = model.training
     model.eval()

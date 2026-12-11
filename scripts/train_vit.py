@@ -139,7 +139,7 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
 
     total = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    print(f"Total parameters:     {total:,}")
+    print(f"Total parameters: {total:,}")
     print(f"Trainable parameters: {trainable:,} ({100 * trainable / total:.3f}%)")
 
     return model
@@ -226,28 +226,9 @@ def get_dataloaders(
 
     pin_memory = torch.cuda.is_available()
 
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=batch_size,
-        shuffle=True,
-        drop_last=True,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-    )
-    val_loader = DataLoader(
-        val_ds,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-    )
-    test_loader = DataLoader(
-        test_ds,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-    )
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, drop_last=True, num_workers=num_workers, pin_memory=pin_memory)
+    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
+    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=pin_memory)
     return train_loader, val_loader, test_loader
 
 
@@ -390,20 +371,14 @@ def train(
     optimizer = AdamW(trainable_params, lr=lr, weight_decay=0.01)
     scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
 
-    history: dict[str, list[float]] = {
-        "train_loss": [],
-        "val_loss": [],
-        "val_acc": [],
-    }
+    history: dict[str, list[float]] = {"train_loss": [], "val_loss": [], "val_acc": []}
 
     for epoch in range(1, epochs + 1):
         model.train()
         running_loss = 0.0
         n_samples = 0
 
-        for images, labels in tqdm(
-            train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False
-        ):
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False):
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
 
@@ -425,11 +400,7 @@ def train(
         history["val_loss"].append(float(val_loss))
         history["val_acc"].append(float(val_acc))
 
-        print(
-            f"Epoch {epoch:02d}/{epochs} | "
-            f"train_loss={train_loss:.4f} | "
-            f"val_loss={val_loss:.4f} | val_acc={val_acc:.4f}"
-        )
+        print(f"Epoch {epoch:02d}/{epochs} | train_loss={train_loss:.4f} | val_loss={val_loss:.4f} | val_acc={val_acc:.4f}")
 
     return history
 

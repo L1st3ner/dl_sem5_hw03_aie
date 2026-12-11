@@ -374,11 +374,7 @@ class SmilesTokenizer:
         unk_id = self._token_to_idx["<unk>"]
         ids = [self._token_to_idx.get(t, unk_id) for t in self.tokenize(smiles)]
         if add_special:
-            ids = (
-                    [self._token_to_idx["<bos>"]]
-                    + ids
-                    + [self._token_to_idx["<eos>"]]
-            )
+            ids = [self._token_to_idx["<bos>"]] + ids + [self._token_to_idx["<eos>"]]
         return ids
 
     def decode(self, token_ids: list[int], skip_special: bool = True) -> str:

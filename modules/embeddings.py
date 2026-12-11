@@ -113,9 +113,7 @@ class LearnablePositionalEmbedding(nn.Module):
         """
         seq_len = x.size(1)
         if seq_len > self.max_len:
-            raise ValueError(
-                f"seq_len ({seq_len}) exceeds max_len ({self.max_len})"
-            )
+            raise ValueError(f"seq_len ({seq_len}) exceeds max_len ({self.max_len})")
         return x + self.pos_embedding[:seq_len].unsqueeze(0)
 
 
@@ -224,26 +222,17 @@ class TokenEmbeddingPipeline(nn.Module):
         """
         super().__init__()
         if pos_encoding not in self._VALID_PE_TYPES:
-            raise ValueError(
-                f"pos_encoding must be one of {self._VALID_PE_TYPES}, "
-                f"got {pos_encoding!r}"
-            )
+            raise ValueError(f"pos_encoding must be one of {self._VALID_PE_TYPES}, got {pos_encoding!r}")
         self.vocab_size = vocab_size
         self.d_model = d_model
         self.max_len = max_len
         self.pos_encoding = pos_encoding
         self.scale = math.sqrt(d_model)
 
-        self.token_embedding = nn.Embedding(
-            vocab_size, d_model, padding_idx=pad_idx
-        )
+        self.token_embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
 
         if pos_encoding == "sinusoidal":
-            self.register_buffer(
-                "pe",
-                sinusoidal_positional_encoding(max_len, d_model),
-                persistent=False,
-            )
+            self.register_buffer("pe", sinusoidal_positional_encoding(max_len, d_model), persistent=False)
             self.learnable_pe = None
         else:
             self.learnable_pe = LearnablePositionalEmbedding(max_len, d_model)
@@ -273,9 +262,7 @@ class TokenEmbeddingPipeline(nn.Module):
         """
         seq_len = input_ids.size(1)
         if seq_len > self.max_len:
-            raise ValueError(
-                f"seq_len ({seq_len}) exceeds max_len ({self.max_len})"
-            )
+            raise ValueError(f"seq_len ({seq_len}) exceeds max_len ({self.max_len})")
 
         x = self.token_embedding(input_ids) * self.scale
         if self.pos_encoding == "sinusoidal":

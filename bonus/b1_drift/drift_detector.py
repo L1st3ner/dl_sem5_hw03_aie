@@ -101,29 +101,18 @@ class DriftDetector:
                 нужно ``>= 2 * window_size`` сэмплов.
         """
         if reference.dim() != 2:
-            raise ValueError(
-                f"reference must be 2D (N, D), got {reference.dim()}D"
-            )
+            raise ValueError(f"reference must be 2D (N, D), got {reference.dim()}D")
         n_ref = reference.size(0)
         if n_ref < self.window_size:
-            raise ValueError(
-                f"reference has {n_ref} samples, need >= "
-                f"window_size={self.window_size}"
-            )
+            raise ValueError(f"reference has {n_ref} samples, need >= window_size={self.window_size}")
 
         if self.threshold is not None:
             fitted_threshold = float(self.threshold)
         else:
             n_windows = n_ref // self.window_size
             if n_windows < 2:
-                raise ValueError(
-                    "adaptive threshold needs >= 2 * window_size samples "
-                    f"({2 * self.window_size}), got {n_ref}"
-                )
-            windows = [
-                reference[i * self.window_size : (i + 1) * self.window_size]
-                for i in range(n_windows)
-            ]
+                raise ValueError(f"adaptive threshold needs >= 2 * window_size samples ({2 * self.window_size}), got {n_ref}")
+            windows = [reference[i * self.window_size : (i + 1) * self.window_size] for i in range(n_windows)]
             dists: list[float] = []
             for i in range(n_windows):
                 for j in range(i + 1, n_windows):
@@ -174,10 +163,7 @@ class DriftDetector:
         if stream.dim() != 2:
             raise ValueError(f"stream must be 2D (T, D), got {stream.dim()}D")
         if stream.size(1) != self._reference.size(1):
-            raise ValueError(
-                f"Feature dims differ: stream {stream.size(1)} vs "
-                f"reference {self._reference.size(1)}"
-            )
+            raise ValueError(f"Feature dims differ: stream {stream.size(1)} vs reference {self._reference.size(1)}")
 
         n_steps = stream.size(0)
         if n_steps < self.window_size:
