@@ -75,7 +75,16 @@ class TransformerEncoderBlock(nn.Module):
             d_ff: Внутренняя размерность FFN.
             dropout: Вероятность dropout.
         """
-        pass
+        super().__init__()
+        self.norm1 = nn.LayerNorm(d_model)
+        self.self_attn = MultiHeadAttention(d_model, num_heads)
+        self.dropout1 = nn.Dropout(dropout)
+        self.norm2 = nn.LayerNorm(d_model)
+        self.linear1 = nn.Linear(d_model, d_ff)
+        self.gelu = nn.GELU()
+        self.dropout2 = nn.Dropout(dropout)
+        self.linear2 = nn.Linear(d_ff, d_model)
+        self.dropout3 = nn.Dropout(dropout)
 
     def forward(
         self,
@@ -113,7 +122,13 @@ class TransformerEncoderBlock(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len, d_model)``.
         """
-        pass
+        normalized = self.norm1(x)
+        attention = self.self_attn(normalized, normalized, normalized, mask)
+        x = x + self.dropout1(attention)
+
+        hidden = self.linear1(self.norm2(x))
+        hidden = self.dropout2(self.gelu(hidden))
+        return x + self.dropout3(self.linear2(hidden))
 
 
 # ======================================================================
@@ -182,7 +197,16 @@ class TransformerEncoder(nn.Module):
             dropout: Dropout probability.
             pad_idx: Индекс паддинг-токена.
         """
-        pass
+        super().__init__()
+        self.embedding = TokenEmbeddingPipeline(
+            vocab_size, d_model, max_len,
+            pos_encoding="sinusoidal", dropout=dropout, layer_norm=True, pad_idx=pad_idx,
+        )
+        self.layers = nn.ModuleList(
+            TransformerEncoderBlock(d_model, num_heads, d_ff, dropout)
+            for _ in range(num_layers)
+        )
+        self.final_norm = nn.LayerNorm(d_model)
 
     def forward(
         self,
@@ -214,4 +238,9 @@ class TransformerEncoder(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len, d_model)``.
         """
-        pass
+        x = self.embedding(input_ids)
+        if attention_mask is not None and attention_mask.ndim == 2:
+            attention_mask = attention_mask.unsqueeze(1)
+        for layer in self.layers:
+            x = layer(x, attention_mask)
+        return self.final_norm(x)
