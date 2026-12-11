@@ -100,7 +100,19 @@ class DriftDetector:
                 ``window_size`` сэмплов, или для адаптивного порога
                 нужно ``>= 2 * window_size`` сэмплов.
         """
-        pass
+        if reference.ndim != 2 or reference.size(0) < self.window_size:
+            raise ValueError('reference must be 2D and contain at least window_size rows')
+        if self.threshold is not None:
+            threshold = float(self.threshold)
+        else:
+            n_windows = reference.size(0) // self.window_size
+            if n_windows < 2:
+                raise ValueError('At least two reference windows are required for an adaptive threshold')
+            windows = [reference[i * self.window_size:(i + 1) * self.window_size] for i in range(n_windows)]
+            distances = torch.tensor([self._compute_distance(windows[i], windows[j]) for i in range(n_windows) for j in range(i + 1, n_windows)])
+            threshold = float((distances.mean() + 3.0 * distances.std(unbiased=False)).item())
+        self._reference = reference
+        self._fitted_threshold = threshold
 
     # ------------------------------------------------------------------
     # Задание B1.3b — detect
@@ -111,7 +123,7 @@ class DriftDetector:
 
         Алгоритм:
             1. Для каждой позиции ``start`` от 0 до
-               ``T − window_size`` с шагом ``step``:
+               ``T - window_size`` с шагом ``step``:
                - Вырезать окно ``stream[start : start + window_size]``.
                - Вычислить расстояние до **всего** референса
                  через ``_compute_distance``.
@@ -136,4 +148,15 @@ class DriftDetector:
             ValueError: Если ``stream`` не 2D или размерности
                 не совпадают с референсом.
         """
-        pass
+        if self._reference is None or self._fitted_threshold is None:
+            raise RuntimeError('Call fit() before detect()')
+        if stream.ndim != 2 or stream.size(1) != self._reference.size(1):
+            raise ValueError('stream must be 2D with the same feature dimension as reference')
+        distances = []
+        drift_index = None
+        for start in range(0, stream.size(0) - self.window_size + 1, self.step):
+            distance = self._compute_distance(stream[start:start + self.window_size], self._reference)
+            distances.append(distance)
+            if distance > self._fitted_threshold and drift_index is None:
+                drift_index = start
+        return {'drift_detected': drift_index is not None, 'drift_index': drift_index, 'distances': distances, 'threshold': self._fitted_threshold}
