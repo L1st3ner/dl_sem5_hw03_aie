@@ -394,6 +394,15 @@ def train(
         history["val_loss"].append(val_loss)
         history["val_acc"].append(val_acc)
 
+        print(
+            f"Epoch {epoch:03d}/{epochs} | "
+            f"train_loss: {running_loss / total:.4f} | "
+            f"val_loss: {val_loss:.4f} | "
+            f"val_acc: {val_acc:.4f} | "
+            f"lr: {scheduler.get_last_lr()[0]:.2e}")
+
+    return history
+
 
 # ---------------------------------------------------------------------------
 # Артефакты
