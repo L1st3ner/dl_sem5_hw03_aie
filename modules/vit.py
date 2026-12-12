@@ -69,7 +69,7 @@ class PatchEmbedding(nn.Module):
         self.patch_size = patch_size
         self.d_model = d_model
 
-        self.conv = nn.Conv2d(
+        self.proj = nn.Conv2d(
             in_channels=self.in_channels,
             out_channels=self.d_model,
             kernel_size=self.patch_size,
@@ -106,6 +106,6 @@ class PatchEmbedding(nn.Module):
         if W % self.patch_size != 0:
             raise ValueError(f"W={W} must be dividable by patch_size={self.patch_size}!")
 
-        x = self.conv(x)
+        x = self.proj(x)
         x = x.flatten(2).transpose(1, 2)
         return x

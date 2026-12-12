@@ -133,7 +133,7 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
 
     if freeze_backbone:
         for name, param in model.named_parameters():
-            if not name.startswith("head"):
+            if not name.startswith("head."):
                 param.requires_grad = False
 
     total_parameters = sum([p.numel() for p in model.parameters()])
