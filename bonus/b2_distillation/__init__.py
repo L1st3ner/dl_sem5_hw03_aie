@@ -1,4 +1,4 @@
-from reference.solutions.bonus.b2_distillation.distillation_loss import (
+from bonus.b2_distillation.distillation_loss import (
     DistillationLoss,
 )
 from bonus.b2_distillation.student_vit import build_student_vit
