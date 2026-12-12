@@ -426,6 +426,11 @@ def train(
         history["val_loss"][epoch] = val_loss
         history["val_acc"][epoch] = val_acc
 
+        print(f"Epoch {epoch + 1} / {epochs}")
+        print(f"train_loss: {train_loss}")
+        print(f"val_loss: {val_loss}")
+        print(f"val_acc: {val_acc}", end="\n\n")
+
         scheduler.step()
 
     return history
