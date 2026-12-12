@@ -242,8 +242,6 @@ class TokenEmbeddingPipeline(nn.Module):
         self.pos_encoding = pos_encoding
 
         self.dropout = nn.Dropout(p=dropout)
-        self.ln = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
-
         self.token_embedding = nn.Embedding(
             self.vocab_size, self.d_model, padding_idx=pad_idx
         )
@@ -256,6 +254,8 @@ class TokenEmbeddingPipeline(nn.Module):
             )
         else:
             self.pe = LearnablePositionalEmbedding(self.max_len, self.d_model)
+
+        self.ln = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Пропускает входные идентификаторы через эмбеддинг-пайплайн.
