@@ -75,7 +75,26 @@ class TransformerEncoderBlock(nn.Module):
             d_ff: Внутренняя размерность FFN.
             dropout: Вероятность dropout.
         """
-        pass
+        if d_model % num_heads != 0:
+            raise ValueError("d_model must be dividable by num_heads!")
+
+        super().__init__()
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = self.d_model // self.num_heads
+        self.d_ff = d_ff
+
+        self.norm1 = nn.LayerNorm(d_model)
+        self.self_attn = MultiHeadAttention(d_model, num_heads)
+        self.dropout1 = nn.Dropout(dropout)
+
+        self.norm2 = nn.LayerNorm(d_model)
+        self.linear1 = nn.Linear(d_model, d_ff)
+        self.gelu = nn.GELU()
+        self.dropout2 = nn.Dropout(dropout)
+        self.linear2 = nn.Linear(d_ff, d_model)
+        self.dropout3 = nn.Dropout(dropout)
 
     def forward(
         self,
@@ -113,7 +132,20 @@ class TransformerEncoderBlock(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len, d_model)``.
         """
-        pass
+        residual = x
+        x_norm = self.norm1(x)
+        output = self.self_attn(x_norm, x_norm, x_norm, mask=mask)
+        x = residual + self.dropout1(output)
+
+        residual = x
+        x = self.norm2(x)
+        x = self.linear1(x)
+        x = self.gelu(x)
+        x = self.dropout2(x)
+        x = self.linear2(x)
+        x = self.dropout3(x)
+
+        return residual + x
 
 
 # ======================================================================
@@ -182,7 +214,29 @@ class TransformerEncoder(nn.Module):
             dropout: Dropout probability.
             pad_idx: Индекс паддинг-токена.
         """
-        pass
+        if d_model % num_heads != 0:
+            raise ValueError("d_model must be dividable by num_heads!")
+
+        super().__init__()
+
+        self.embedding = TokenEmbeddingPipeline(
+            vocab_size=vocab_size,
+            d_model=d_model,
+            max_len=max_len,
+            pos_encoding="sinusoidal",
+            dropout=dropout,
+            layer_norm=True,
+            pad_idx=pad_idx,
+        )
+
+        self.layers = nn.ModuleList(
+            [
+                TransformerEncoderBlock(d_model, num_heads, d_ff, dropout)
+                for _ in range(num_layers)
+            ]
+        )
+
+        self.final_norm = nn.LayerNorm(d_model)
 
     def forward(
         self,
@@ -214,4 +268,12 @@ class TransformerEncoder(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len, d_model)``.
         """
-        pass
+        x = self.embedding(input_ids)
+
+        if attention_mask is not None and attention_mask.dim() == 2:
+            attention_mask = attention_mask.unsqueeze(1)
+
+        for layer in self.layers:
+            x = layer(x, mask=attention_mask)
+
+        return self.final_norm(x)

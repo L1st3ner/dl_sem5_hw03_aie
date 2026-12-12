@@ -127,7 +127,25 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    in_features = model.head.in_features
+    model.head = nn.Linear(in_features, num_classes)
+
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            if not name.startswith("head."):
+                param.requires_grad = False
+
+    total_parameters = sum([p.numel() for p in model.parameters()])
+    trainable_parameters = sum(
+        [p.numel() for p in model.parameters() if p.requires_grad]
+    )
+    ratio = trainable_parameters / total_parameters
+
+    print(f"Total parameters:     {total_parameters}")
+    print(f"Trainable parameters: {trainable_parameters} ({ratio:.3%})")
+
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +220,38 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+
+    train_transforms, eval_transforms = _build_transforms(img_size)
+
+    train = HFImageDataset(hf_dataset["train"], transform=train_transforms)
+    val = HFImageDataset(hf_dataset["validation"], transform=eval_transforms)
+    test = HFImageDataset(hf_dataset["test"], transform=eval_transforms)
+
+    train_loader = DataLoader(
+        train,
+        batch_size=batch_size,
+        num_workers=num_workers,
+        shuffle=True,
+        drop_last=True,
+        pin_memory=torch.cuda.is_available(),
+    )
+    val_loader = DataLoader(
+        val,
+        batch_size=batch_size,
+        num_workers=num_workers,
+        shuffle=False,
+        pin_memory=torch.cuda.is_available(),
+    )
+    test_loader = DataLoader(
+        test,
+        batch_size=batch_size,
+        num_workers=num_workers,
+        shuffle=False,
+        pin_memory=torch.cuda.is_available(),
+    )
+
+    return (train_loader, val_loader, test_loader)
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +385,55 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+
+    history = {
+        "train_loss": [0.0] * epochs,
+        "val_loss": [0.0] * epochs,
+        "val_acc": [0.0] * epochs,
+    }
+
+    criterion = nn.CrossEntropyLoss()
+
+    trainable_params = [param for param in model.parameters() if param.requires_grad]
+    optimizer = AdamW(params=trainable_params, lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    for epoch in range(epochs):
+        model.train()
+        running_loss = 0.0
+        total_samples = 0
+
+        for images, labels in train_loader:
+            images = images.to(device)
+            labels = labels.to(device)
+
+            optimizer.zero_grad()
+
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * images.size(0)
+            total_samples += images.size(0)
+
+        train_loss = running_loss / total_samples
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+        history["train_loss"][epoch] = train_loss
+        history["val_loss"][epoch] = val_loss
+        history["val_acc"][epoch] = val_acc
+
+        print(f"Epoch {epoch + 1} / {epochs}")
+        print(f"train_loss: {train_loss}")
+        print(f"val_loss: {val_loss}")
+        print(f"val_acc: {val_acc}", end="\n\n")
+
+        scheduler.step()
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +508,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    set_seed(args.seed)
 
     print(f"Device: {args.device}")
     print(f"Seed:   {args.seed}")
