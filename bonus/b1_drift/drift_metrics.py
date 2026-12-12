@@ -75,7 +75,30 @@ def mmd_rbf(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError("X и Y должны быть двумерными тензорами")
+    if X.size(1) != Y.size(1):
+        raise ValueError("Размерности признаков должны совпадать")
+    if X.size(0) < 1 or Y.size(0) < 1:
+        raise ValueError("Выборки не должны быть пустыми")
+
+    if gamma is None:
+        Z = torch.cat([X, Y], dim=0)
+        distances = _pairwise_squared_distances(Z, Z)
+
+        mask = torch.triu(
+            torch.ones_like(distances, dtype=torch.bool),
+            diagonal=1,
+        )
+        median = distances[mask].median()
+
+        gamma = 1.0 if median == 0.0 else 1.0 / (2.0 * median)
+
+    K_XX = torch.exp(-gamma * _pairwise_squared_distances(X, X))
+    K_XY = torch.exp(-gamma * _pairwise_squared_distances(X, Y))
+    K_YY = torch.exp(-gamma * _pairwise_squared_distances(Y, Y))
+
+    return K_XX.mean() - 2.0 * K_XY.mean() + K_YY.mean()
 
 
 # ======================================================================
@@ -103,7 +126,17 @@ def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError("X и Y должны быть двумерными тензорами")
+    if X.size(1) != Y.size(1):
+        raise ValueError("Размерности признаков должны совпадать")
+    if X.size(0) < 1 or Y.size(0) < 1:
+        raise ValueError("Выборки не должны быть пустыми")
+
+    mu_x = X.mean(dim=0)
+    mu_y = Y.mean(dim=0)
+
+    return 1.0 - F.cosine_similarity(mu_x, mu_y, dim=0, eps=1e-12)
 
 
 # ======================================================================
@@ -146,7 +179,50 @@ def sliced_wasserstein_distance(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             выборка пуста или ``n_projections < 1``.
     """
-    pass
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError("X и Y должны быть двумерными тензорами")
+    if X.size(1) != Y.size(1):
+        raise ValueError("Размерности признаков должны совпадать")
+    if X.size(0) < 1 or Y.size(0) < 1:
+        raise ValueError("Выборки не должны быть пустыми")
+    if n_projections < 1:
+        raise ValueError("n_projections должно быть не меньше 1")
+
+    N, D = X.shape
+    M = Y.size(0)
+
+    generator = None
+    if seed is not None:
+        generator = torch.Generator(device=X.device).manual_seed(int(seed))
+
+    theta = torch.randn(
+        n_projections,
+        D,
+        device=X.device,
+        dtype=X.dtype,
+        generator=generator,
+    )
+    theta = theta / theta.norm(dim=1, keepdim=True).clamp_min(1e-12)
+
+    P_X = X @ theta.T
+    P_Y = Y @ theta.T
+
+    P_X = torch.sort(P_X, dim=0).values
+    P_Y = torch.sort(P_Y, dim=0).values
+
+    if N != M:
+        quantile_grid = torch.linspace(
+            0.0,
+            1.0,
+            steps=max(N, M),
+            device=X.device,
+            dtype=X.dtype,
+        )
+
+        P_X = _quantile_resample(P_X, quantile_grid)
+        P_Y = _quantile_resample(P_Y, quantile_grid)
+
+    return (P_X - P_Y).abs().mean()
 
 
 def _quantile_resample(
