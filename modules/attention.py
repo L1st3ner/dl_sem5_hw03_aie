@@ -64,8 +64,12 @@ def scaled_dot_product_attention(
         Используйте отрицательные индексы осей (``-1``, ``-2``) и
         ``torch.matmul`` вместо фиксированных индексов.
     """
-    pass
+    scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(query.size(-1))
+    if mask is not None:
+        scores.masked_fill_(~mask, torch.finfo(scores.dtype).min)
+    scores = torch.softmax(scores, dim=-1)
 
+    return torch.matmul(scores, value), scores
 
 # ======================================================================
 # Задание 2.2. Multi-Head Attention
@@ -109,7 +113,19 @@ class MultiHeadAttention(nn.Module):
             d_model: Размерность модели.
             num_heads: Количество голов внимания.
         """
-        pass
+        if d_model % num_heads != 0:
+            raise ValueError(f"d_model ({d_model}) must be divisible by num_heads ({num_heads})")
+
+        super().__init__()
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+
+        self.w_q = nn.Linear(d_model, d_model, bias=True)
+        self.w_k = nn.Linear(d_model, d_model, bias=True)
+        self.w_v = nn.Linear(d_model, d_model, bias=True)
+        self.w_o = nn.Linear(d_model, d_model, bias=True)
 
     def forward(
         self,
@@ -156,4 +172,16 @@ class MultiHeadAttention(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len_q, d_model)``.
         """
-        pass
+        Q, K, V = self.w_q(query), self.w_k(key), self.w_v(value)
+        Q = Q.view(Q.size(0), Q.size(1), self.num_heads, self.d_k).transpose(1, 2)
+        K = K.view(K.size(0), K.size(1), self.num_heads, self.d_k).transpose(1, 2)
+        V = V.view(V.size(0), V.size(1), self.num_heads, self.d_k).transpose(1, 2)
+
+        if mask is not None:
+            mask = mask.unsqueeze(1)
+
+        output, _ = scaled_dot_product_attention(Q, K, V, mask)
+        output = output.transpose(1, 2).contiguous().view(output.size(0), output.size(2), self.d_model)
+        output = self.w_o(output)
+
+        return output

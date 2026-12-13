@@ -44,7 +44,19 @@ def sinusoidal_positional_encoding(
     Raises:
         ValueError: Если ``max_len < 1`` или ``d_model < 1``.
     """
-    pass
+    if max_len < 1 or d_model < 1:
+        raise ValueError("max_len and d_model must be positive integers.")
+
+    positions = torch.arange(max_len, dtype=torch.float32).view(-1, 1)
+    i = torch.arange(d_model, dtype=torch.float32).view(1, -1)
+    i = i // 2 * 2 
+    embed = positions / (10000 ** (i / d_model))
+
+    embed[:, 0::2] = torch.sin(embed[:, 0::2])
+    embed[:, 1::2] = torch.cos(embed[:, 1::2])
+
+    return embed
+    
 
 
 # ======================================================================
@@ -76,7 +88,12 @@ class LearnablePositionalEmbedding(nn.Module):
             max_len: Максимальная длина последовательности.
             d_model: Размерность эмбеддинга.
         """
-        pass
+        super().__init__()
+        if max_len < 1 or d_model < 1:
+            raise ValueError("max_len and d_model must be positive integers.")
+        self.max_len = max_len
+        self.d_model = d_model
+        self.positional_embeddings = nn.Parameter(torch.normal(0, 0.02, (max_len, d_model)))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Прибавляет позиционные эмбеддинги к входному тензору.
@@ -90,7 +107,10 @@ class LearnablePositionalEmbedding(nn.Module):
         Raises:
             ValueError: Если ``seq_len > max_len``.
         """
-        pass
+        if x.size(1) > self.max_len:
+            raise ValueError(f"seq_len ({x.size(1)}) exceeds max_len ({self.max_len}).")
+
+        return x + self.positional_embeddings[:x.size(1), :]
 
 
 # ======================================================================
@@ -120,7 +140,19 @@ def collate_fn(
     Raises:
         ValueError: Если ``sequences`` пуст.
     """
-    pass
+    if not sequences:
+        raise ValueError("sequences must not be empty.")
+
+    batch_size, max_len = len(sequences), max(len(seq) for seq in sequences)
+    input_ids = torch.full((batch_size, max_len), pad_id, dtype=torch.long)
+    attention_mask = torch.zeros((batch_size, max_len), dtype=torch.bool)
+
+    for i, seq in enumerate(sequences):
+        seq_len = len(seq)
+        input_ids[i, :seq_len] = torch.tensor(seq, dtype=torch.long)
+        attention_mask[i, :seq_len] = True
+
+    return input_ids, attention_mask
 
 
 # ======================================================================
@@ -182,7 +214,26 @@ class TokenEmbeddingPipeline(nn.Module):
             ValueError: Если ``pos_encoding`` не входит в
                 ``_VALID_PE_TYPES``.
         """
-        pass
+        if pos_encoding not in self._VALID_PE_TYPES:
+            raise ValueError(f"pos_encoding must be one of {self._VALID_PE_TYPES}.")
+
+        super().__init__()
+
+        self.vocab_size = vocab_size
+        self.d_model = d_model
+        self.max_len = max_len
+        self.pad_idx = pad_idx
+        self.pos_type = pos_encoding
+
+        self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
+        if pos_encoding == "sinusoidal":
+            pe = sinusoidal_positional_encoding(max_len, d_model)
+            self.register_buffer("positional_encoding", pe, persistent=False)
+        else:
+            self.positional_encoding = LearnablePositionalEmbedding(max_len, d_model)
+
+        self.layer_norm = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
+        self.dropout = nn.Dropout(p=dropout)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Пропускает входные идентификаторы через эмбеддинг-пайплайн.
@@ -204,4 +255,19 @@ class TokenEmbeddingPipeline(nn.Module):
         Raises:
             ValueError: Если ``seq_len > max_len``.
         """
-        pass
+        seq_len = input_ids.size(1)
+        if seq_len > self.max_len:
+            raise ValueError(f"seq_len ({seq_len}) exceeds max_len ({self.max_len}).")
+
+        x = self.embedding(input_ids) * math.sqrt(self.d_model)
+
+        if self.pos_type == "sinusoidal":
+            x = x + self.positional_encoding[:seq_len, :]
+        else:
+            x = self.positional_encoding(x)
+
+        x = self.layer_norm(x)
+        x = self.dropout(x)
+
+        return x
+        

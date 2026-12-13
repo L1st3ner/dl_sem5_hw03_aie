@@ -85,7 +85,63 @@ def train_student_with_distillation(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError(f"epochs must be >= 1, got {epochs}")
+
+    teacher.eval()
+    for param in teacher.parameters():
+        param.requires_grad = False
+
+    train_loss_history = []
+    val_loss_history = []
+    val_acc_history = []
+
+    set_seed(seed)
+    student.to(device)
+    teacher.to(device)
+
+    criterion = DistillationLoss(alpha=alpha, temperature=temperature)
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    for epoch in range(epochs):
+        student.train()
+        running_loss = 0.0
+        samples = 0
+
+        for images, labels in train_loader:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+
+            with torch.no_grad():
+                teacher_logits = teacher(images)
+
+            student_logits = student(images)
+            loss = criterion(student_logits, teacher_logits, labels)
+
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * images.size(0)
+            samples += images.size(0)
+        scheduler.step()
+
+        train_loss_history.append(running_loss / samples)
+        val_loss, val_acc = evaluate(
+            student, val_loader, nn.CrossEntropyLoss(), device
+        )
+
+        val_loss_history.append(val_loss)
+        val_acc_history.append(val_acc)
+
+    return {
+        "train_loss": train_loss_history,
+        "val_loss": val_loss_history,
+        "val_acc": val_acc_history,
+    }
+        
 
 
 # ======================================================================
@@ -128,4 +184,46 @@ def train_student_baseline(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError(f"epochs must be >= 1, got {epochs}")
+
+    train_loss_history = []
+    val_loss_history = []
+    val_acc_history = []
+
+    set_seed(seed)
+    student.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    for epoch in range(1, epochs + 1):
+        student.train()
+        running_loss = 0.0
+        samples = 0
+
+        for images, labels in train_loader:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = student(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * images.size(0)
+            samples += images.size(0)
+
+        scheduler.step()
+
+        train_loss_history.append(running_loss / samples)
+        val_loss, val_acc = evaluate(student, val_loader, criterion, device)
+        val_loss_history.append(val_loss)
+        val_acc_history.append(val_acc)
+
+    return {
+        "train_loss": train_loss_history,
+        "val_loss": val_loss_history,
+        "val_acc": val_acc_history,
+    }
