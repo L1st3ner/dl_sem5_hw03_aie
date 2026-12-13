@@ -1,12 +1,6 @@
-"""Детектор дрифта на основе скользящего окна.
-
-Классы:
-    DriftDetector — скользящее окно + порог для обнаружения дрифта
-                    (задание B1.3).
-"""
-
 from __future__ import annotations
 
+from itertools import combinations
 from typing import Any, Callable
 
 import torch
@@ -25,24 +19,6 @@ _METRICS: dict[str, Callable[..., torch.Tensor]] = {
 
 
 class DriftDetector:
-    """Обнаруживает дрифт распределения методом скользящего окна.
-
-    Принцип работы:
-        - ``fit`` сохраняет референсную выборку и вычисляет порог.
-        - ``detect`` скользит окном по потоку, считает расстояние
-          каждого окна до референса и сообщает о первом превышении
-          порога.
-
-    Args:
-        metric: Метрика — ``"mmd"``, ``"cosine"`` или ``"swd"``.
-        window_size: Размер скользящего окна.
-        threshold: Фиксированный порог. Если ``None`` — вычисляется
-            адаптивно в ``fit``.
-        step: Шаг скользящего окна.
-        metric_kwargs: Дополнительные аргументы для метрики
-            (например, ``{"gamma": 0.1}`` для ``"mmd"``).
-    """
-
     def __init__(
         self,
         metric: str = "mmd",
@@ -73,67 +49,51 @@ class DriftDetector:
         self._fitted_threshold: float | None = None
 
     def _compute_distance(self, a: torch.Tensor, b: torch.Tensor) -> float:
-        """Вычисляет расстояние между двумя выборками (скаляр)."""
         return float(self._metric_fn(a, b, **self.metric_kwargs).item())
 
-    # ------------------------------------------------------------------
-    # Задание B1.3a — fit
-    # ------------------------------------------------------------------
-
     def fit(self, reference: torch.Tensor) -> None:
-        """Сохраняет референсную выборку и вычисляет порог.
+        if reference.ndim != 2 or reference.size(0) < self.window_size:
+            raise ValueError("Reference must be 2D with at least window_size rows")
 
-        Если ``self.threshold`` задан явно — просто сохраняет его.
-        Иначе вычисляет **адаптивный порог** по референсу:
-            1. Разбить референс на ``n_windows = N // window_size``
-               непересекающихся окон.
-            2. Для каждой пары окон ``(i, j)`` (``i < j``) вычислить
-               расстояние через ``_compute_distance``.
-            3. Порог = ``mean + 3 * std`` расстояний (``std`` с
-               ``unbiased=False``; если расстояние одно — ``std = 0``).
+        if self.threshold is not None:
+            fitted_threshold = float(self.threshold)
+        else:
+            n_windows = reference.size(0) // self.window_size
+            if n_windows < 2:
+                raise ValueError("An adaptive threshold requires at least two complete windows")
 
-        Args:
-            reference: Референсная выборка ``(N_ref, D)``.
+            usable = reference.detach()[:n_windows * self.window_size]
+            windows = usable.split(self.window_size)
+            distances = torch.tensor(
+                [self._compute_distance(a, b) for a, b in combinations(windows, 2)],
+                dtype=torch.float64,
+            )
+            fitted_threshold = (distances.mean() + 3.0 * distances.std(unbiased=False)).item()
 
-        Raises:
-            ValueError: Если ``reference`` не 2D, содержит меньше
-                ``window_size`` сэмплов, или для адаптивного порога
-                нужно ``>= 2 * window_size`` сэмплов.
-        """
-        pass
-
-    # ------------------------------------------------------------------
-    # Задание B1.3b — detect
-    # ------------------------------------------------------------------
+        self._reference = reference.detach().clone()
+        self._fitted_threshold = fitted_threshold
 
     def detect(self, stream: torch.Tensor) -> dict[str, Any]:
-        """Скользит окном по потоку и находит первый дрифт.
+        reference = self._reference
+        threshold = self._fitted_threshold
+        if reference is None or threshold is None:
+            raise RuntimeError("Call fit before detecting drift")
+        if stream.ndim != 2 or stream.size(1) != reference.size(1):
+            raise ValueError("Stream must be 2D and match the reference feature dimension")
 
-        Алгоритм:
-            1. Для каждой позиции ``start`` от 0 до
-               ``T − window_size`` с шагом ``step``:
-               - Вырезать окно ``stream[start : start + window_size]``.
-               - Вычислить расстояние до **всего** референса
-                 через ``_compute_distance``.
-               - Если расстояние **строго больше** порога и это первое
-                 превышение — запомнить ``start`` как ``drift_index``.
-            2. Вернуть словарь с результатами.
+        distances = []
+        drift_index = None
+        stream = stream.detach()
+        for start in range(0, stream.size(0) - self.window_size + 1, self.step):
+            window = stream[start:start + self.window_size]
+            distance = self._compute_distance(window, reference)
+            distances.append(distance)
+            if drift_index is None and distance > threshold:
+                drift_index = start
 
-        Args:
-            stream: Входной поток ``(T, D)``.
-
-        Returns:
-            Словарь с ключами:
-                - ``"drift_detected"``: ``bool``.
-                - ``"drift_index"``: ``int | None`` — индекс начала
-                  первого окна с дрифтом.
-                - ``"distances"``: ``list[float]`` — расстояния
-                  для каждого окна.
-                - ``"threshold"``: ``float`` — использованный порог.
-
-        Raises:
-            RuntimeError: Если ``fit`` не был вызван.
-            ValueError: Если ``stream`` не 2D или размерности
-                не совпадают с референсом.
-        """
-        pass
+        return {
+            "drift_detected": drift_index is not None,
+            "drift_index": drift_index,
+            "distances": distances,
+            "threshold": threshold,
+        }
