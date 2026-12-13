@@ -52,4 +52,17 @@ def extract_embeddings(
     Raises:
         ValueError: Если ``pooling`` не из ``{"mean", "cls"}``.
     """
-    pass
+    if pooling not in _VALID_POOLING:
+        raise ValueError(f"pooling must be one of {sorted(_VALID_POOLING)}, got {pooling!r}")
+    was_training = model.training
+    model.eval()
+    try:
+        with torch.no_grad():
+            hidden = model(input_ids, attention_mask)
+    finally:
+        if was_training:
+            model.train()
+    if pooling == "cls":
+        return hidden[:, 0, :].detach()
+    mask = attention_mask.to(hidden.dtype).unsqueeze(-1)
+    return ((hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp_min(1.0)).detach()
