@@ -16,6 +16,8 @@ import argparse
 import json
 import random
 import time
+from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -53,6 +55,11 @@ EUROSAT_CLASSES = [
 NUM_CLASSES = len(EUROSAT_CLASSES)
 
 RESULTS_DIR = Path("results")
+
+MODEL_NAME = "vit_tiny_patch16_224"
+DATASET_NAME = "timm/eurosat-rgb"
+HEAD_PREFIX = "head."
+WEIGHT_DECAY = 0.01
 
 
 # ---- вверху файла ----
@@ -127,7 +134,22 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model(MODEL_NAME, pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+
+    if freeze_backbone:
+        for name, parameter in model.named_parameters():
+            parameter.requires_grad = name.startswith(HEAD_PREFIX)
+
+    _print_parameter_counts(model)
+    return model
+
+
+def _print_parameter_counts(model: nn.Module) -> None:
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({trainable / total:.3%})")
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +224,29 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset(DATASET_NAME)
+    train_transform, eval_transform = _build_transforms(img_size)
+
+    make_loader = partial(
+        DataLoader,
+        batch_size=batch_size,
+        num_workers=num_workers,
+        pin_memory=torch.cuda.is_available(),
+    )
+    train_loader = make_loader(
+        HFImageDataset(hf_dataset["train"], train_transform),
+        shuffle=True,
+        drop_last=True,
+    )
+    val_loader = make_loader(
+        HFImageDataset(hf_dataset["validation"], eval_transform),
+        shuffle=False,
+    )
+    test_loader = make_loader(
+        HFImageDataset(hf_dataset["test"], eval_transform),
+        shuffle=False,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +380,56 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model = model.to(device)
+
+    criterion = nn.CrossEntropyLoss()
+    trainable_parameters = [p for p in model.parameters() if p.requires_grad]
+    optimizer = AdamW(trainable_parameters, lr=lr, weight_decay=WEIGHT_DECAY)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history: dict[str, list[float]] = {"train_loss": [], "val_loss": [], "val_acc": []}
+    for epoch in range(1, epochs + 1):
+        progress = tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False)
+        train_loss = _train_one_epoch(model, progress, criterion, optimizer)
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(
+            f"Epoch {epoch:>2}/{epochs} | train_loss: {train_loss:.4f} | "
+            f"val_loss: {val_loss:.4f} | val_acc: {val_acc:.4f}"
+        )
+
+    return history
+
+
+def _train_one_epoch(
+    model: nn.Module,
+    batches: Iterable[tuple[torch.Tensor, torch.Tensor]],
+    criterion: nn.Module,
+    optimizer: torch.optim.Optimizer,
+) -> float:
+    device = next(model.parameters()).device
+    model.train()
+    running_loss = 0.0
+    seen_samples = 0
+
+    for images, labels in batches:
+        images = images.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
+
+        optimizer.zero_grad()
+        loss = criterion(model(images), labels)
+        loss.backward()
+        optimizer.step()
+
+        running_loss += loss.item() * images.size(0)
+        seen_samples += images.size(0)
+
+    return running_loss / seen_samples
 
 
 # ---------------------------------------------------------------------------
