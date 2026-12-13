@@ -67,7 +67,19 @@ def masked_mean_pooling(
         ValueError: Если ``hidden_states`` не 3D, ``attention_mask`` не 2D
             или оси ``B``, ``L`` у них не совпадают.
     """
-    pass
+    if (
+        hidden_states.dim() != 3
+        or attention_mask.dim() != 2
+        or hidden_states.shape[:2] != attention_mask.shape
+    ):
+        raise ValueError(
+            "expected hidden_states (B, L, D) and attention_mask (B, L), "
+            f"got {tuple(hidden_states.shape)} and {tuple(attention_mask.shape)}"
+        )
+    mask = attention_mask.unsqueeze(-1).to(hidden_states.dtype)  # (B, L, 1)
+    summed = (hidden_states * mask).sum(dim=1)                    # (B, D)
+    counts = mask.sum(dim=1).clamp(min=1)                         # (B, 1), пустая строка даст 0 / 1
+    return summed / counts
 
 
 class TextClassifier(nn.Module):
@@ -162,7 +174,14 @@ class TextClassifier(nn.Module):
         Raises:
             ValueError: Если ``pooling`` не входит в ``_VALID_POOLING``.
         """
-        pass
+        super().__init__()
+        if pooling not in self._VALID_POOLING:
+            raise ValueError(f"pooling must be one of {self._VALID_POOLING}, got {pooling!r}")
+        self.pooling = pooling
+        self.pad_idx = pad_idx
+        self.encoder = TransformerEncoder(vocab_size, d_model, num_heads, d_ff, num_layers, max_len, dropout, pad_idx)
+        self.dropout = nn.Dropout(dropout)
+        self.head = nn.Linear(d_model, num_classes)
 
     def forward(
         self,
@@ -196,4 +215,11 @@ class TextClassifier(nn.Module):
         Returns:
             Логиты ``(batch_size, num_classes)``.
         """
-        pass
+        if attention_mask is None:
+            attention_mask = input_ids != self.pad_idx
+        hidden = self.encoder(input_ids, attention_mask)  # (B, L, d_model)
+        if self.pooling == "cls":
+            pooled = hidden[:, 0]
+        else:
+            pooled = masked_mean_pooling(hidden, attention_mask)
+        return self.head(self.dropout(pooled))
