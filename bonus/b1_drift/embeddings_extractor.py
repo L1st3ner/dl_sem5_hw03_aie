@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import torch
 
+from modules.text_classifier import masked_mean_pooling
 from modules.transformer import TransformerEncoder
 
 _VALID_POOLING: frozenset[str] = frozenset({"mean", "cls"})
@@ -52,4 +53,15 @@ def extract_embeddings(
     Raises:
         ValueError: Если ``pooling`` не из ``{"mean", "cls"}``.
     """
-    pass
+    if pooling not in _VALID_POOLING:
+        raise ValueError(f"Unknown pooling: {pooling!r}")
+    was_training = model.training
+    model.eval()
+    try:
+        with torch.no_grad():
+            hidden = model(input_ids, attention_mask)
+            pooled = hidden[:, 0] if pooling == "cls" else masked_mean_pooling(hidden, attention_mask)
+            return pooled.detach()
+    finally:
+        if was_training:
+            model.train()
