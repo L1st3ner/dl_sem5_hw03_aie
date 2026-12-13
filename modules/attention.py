@@ -64,7 +64,14 @@ def scaled_dot_product_attention(
         Используйте отрицательные индексы осей (``-1``, ``-2``) и
         ``torch.matmul`` вместо фиксированных индексов.
     """
-    pass
+    #ваш код
+    scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(query.size(-1))
+    if mask is not None:
+        scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
+    weights = F.softmax(scores, dim=-1)
+    if mask is not None:
+        weights = weights.masked_fill(~mask, 0.0)
+    return torch.matmul(weights, value), weights
 
 
 # ======================================================================
@@ -109,7 +116,17 @@ class MultiHeadAttention(nn.Module):
             d_model: Размерность модели.
             num_heads: Количество голов внимания.
         """
-        pass
+        #ваш код
+        super().__init__()
+        if d_model < 1 or num_heads < 1 or d_model % num_heads:
+            raise ValueError("d_model must be positive and divisible by num_heads")
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+        self.w_q = nn.Linear(d_model, d_model)
+        self.w_k = nn.Linear(d_model, d_model)
+        self.w_v = nn.Linear(d_model, d_model)
+        self.w_o = nn.Linear(d_model, d_model)
 
     def forward(
         self,
@@ -156,4 +173,10 @@ class MultiHeadAttention(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len_q, d_model)``.
         """
-        pass
+        #ваш код
+        query = self.w_q(query).unflatten(-1, (self.num_heads, self.d_k)).transpose(1, 2)
+        key = self.w_k(key).unflatten(-1, (self.num_heads, self.d_k)).transpose(1, 2)
+        value = self.w_v(value).unflatten(-1, (self.num_heads, self.d_k)).transpose(1, 2)
+        head_mask = mask.unsqueeze(1) if mask is not None and mask.ndim == 3 else mask
+        attended, _ = scaled_dot_product_attention(query, key, value, head_mask)
+        return self.w_o(attended.transpose(1, 2).flatten(2))

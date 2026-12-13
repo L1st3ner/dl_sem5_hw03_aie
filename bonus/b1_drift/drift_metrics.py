@@ -75,7 +75,18 @@ def mmd_rbf(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    #ваш код
+    _validate_samples(X, Y)
+    if gamma is None:
+        samples = torch.cat((X, Y))
+        distances = _pairwise_squared_distances(samples, samples)
+        upper = torch.triu_indices(len(samples), len(samples), offset=1, device=X.device)
+        median = distances[upper[0], upper[1]].median()
+        gamma = 1.0 / (2.0 * median) if median > 0 else 1.0
+    xx = (-gamma * _pairwise_squared_distances(X, X)).exp().mean()
+    xy = (-gamma * _pairwise_squared_distances(X, Y)).exp().mean()
+    yy = (-gamma * _pairwise_squared_distances(Y, Y)).exp().mean()
+    return (xx + yy - 2 * xy).clamp_min(0.0)
 
 
 # ======================================================================
@@ -103,7 +114,10 @@ def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    #ваш код
+    _validate_samples(X, Y)
+    similarity = F.cosine_similarity(X.mean(dim=0), Y.mean(dim=0), dim=0, eps=1e-12)
+    return (1 - similarity).clamp(0.0, 2.0)
 
 
 # ======================================================================
@@ -146,7 +160,24 @@ def sliced_wasserstein_distance(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             выборка пуста или ``n_projections < 1``.
     """
-    pass
+    #ваш код
+    _validate_samples(X, Y)
+    if n_projections < 1:
+        raise ValueError("n_projections must be positive")
+    generator = None
+    if seed is not None:
+        generator = torch.Generator(device=X.device).manual_seed(int(seed))
+    directions = torch.randn(n_projections, X.size(1), device=X.device,
+                             dtype=X.dtype, generator=generator)
+    directions = directions / directions.norm(dim=1, keepdim=True).clamp_min(1e-12)
+    projected_x = (X @ directions.T).sort(dim=0).values
+    projected_y = (Y @ directions.T).sort(dim=0).values
+    if X.size(0) != Y.size(0):
+        grid = torch.linspace(0.0, 1.0, steps=max(len(X), len(Y)),
+                              device=X.device, dtype=X.dtype)
+        projected_x = _quantile_resample(projected_x, grid)
+        projected_y = _quantile_resample(projected_y, grid)
+    return (projected_x - projected_y).abs().mean()
 
 
 def _quantile_resample(
@@ -187,3 +218,9 @@ def _quantile_resample(
     left_values = sorted_values[left]    # (T, K)
     right_values = sorted_values[right]  # (T, K)
     return left_values + weights.unsqueeze(1) * (right_values - left_values)
+
+
+#ваш код
+def _validate_samples(x: torch.Tensor, y: torch.Tensor) -> None:
+    if x.ndim != 2 or y.ndim != 2 or x.size(1) != y.size(1) or not len(x) or not len(y):
+        raise ValueError("Expected nonempty 2D samples with the same feature dimension")
