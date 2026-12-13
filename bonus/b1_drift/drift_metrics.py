@@ -39,6 +39,11 @@ def _pairwise_squared_distances(a: torch.Tensor, b: torch.Tensor) -> torch.Tenso
     return (a_sq + b_sq - 2.0 * cross).clamp_min(0.0)
 
 
+def _validate_samples(X: torch.Tensor, Y: torch.Tensor) -> None:
+    if X.ndim != 2 or Y.ndim != 2 or X.size(1) != Y.size(1) or min(len(X), len(Y)) < 1:
+        raise ValueError("Check X and Y shapes")
+
+
 # ======================================================================
 # Задание B1.1a. MMD с RBF-ядром
 # ======================================================================
@@ -75,7 +80,18 @@ def mmd_rbf(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    _validate_samples(X, Y)
+    if gamma is None:
+        combined = torch.cat((X, Y))
+        distances = _pairwise_squared_distances(combined, combined)
+        rows, cols = torch.triu_indices(len(combined), len(combined), offset=1, device=X.device)
+        median = distances[rows, cols].median().item()
+        gamma = 1 / (2 * median) if median > 0 else 1.0
+
+    xx = (-gamma * _pairwise_squared_distances(X, X)).exp().mean()
+    yy = (-gamma * _pairwise_squared_distances(Y, Y)).exp().mean()
+    xy = (-gamma * _pairwise_squared_distances(X, Y)).exp().mean()
+    return (xx + yy - 2 * xy).clamp_min(0.0)
 
 
 # ======================================================================
@@ -103,7 +119,9 @@ def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    _validate_samples(X, Y)
+    similarity = F.cosine_similarity(X.mean(dim=0), Y.mean(dim=0), dim=0, eps=1e-12)
+    return 1 - similarity.clamp(-1.0, 1.0)
 
 
 # ======================================================================
@@ -146,7 +164,23 @@ def sliced_wasserstein_distance(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             выборка пуста или ``n_projections < 1``.
     """
-    pass
+    _validate_samples(X, Y)
+    if n_projections < 1:
+        raise ValueError("n_projections must be > 0")
+    generator = None
+    if seed is not None:
+        generator = torch.Generator(device=X.device).manual_seed(int(seed))
+    directions = torch.randn(
+        n_projections, X.size(1), device=X.device, dtype=X.dtype, generator=generator
+    )
+    directions = F.normalize(directions, dim=1, eps=1e-12)
+    projected_x = (X @ directions.T).sort(dim=0).values
+    projected_y = (Y @ directions.T).sort(dim=0).values
+    if len(X) != len(Y):
+        grid = torch.linspace(0, 1, max(len(X), len(Y)), device=X.device, dtype=X.dtype)
+        projected_x = _quantile_resample(projected_x, grid)
+        projected_y = _quantile_resample(projected_y, grid)
+    return (projected_x - projected_y).abs().mean()
 
 
 def _quantile_resample(
