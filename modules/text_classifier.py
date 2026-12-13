@@ -67,7 +67,22 @@ def masked_mean_pooling(
         ValueError: Если ``hidden_states`` не 3D, ``attention_mask`` не 2D
             или оси ``B``, ``L`` у них не совпадают.
     """
-    pass
+    if hidden_states.ndim != 3:
+        raise ValueError(
+            f"hidden_states must be 3D (B, L, D), got shape {tuple(hidden_states.shape)}"
+        )
+    if attention_mask.ndim != 2:
+        raise ValueError(
+            f"attention_mask must be 2D (B, L), got shape {tuple(attention_mask.shape)}"
+        )
+    if hidden_states.shape[:2] != attention_mask.shape:
+        raise ValueError(
+            f"Shape mismatch: hidden_states {tuple(hidden_states.shape)} vs attention_mask {tuple(attention_mask.shape)}"
+        )
+    mask = attention_mask.unsqueeze(-1).to(hidden_states.dtype)
+    summed = (hidden_states * mask).sum(dim=1)
+    counts = mask.sum(dim=1).clamp(min=1)
+    return summed / counts
 
 
 class TextClassifier(nn.Module):
@@ -162,7 +177,23 @@ class TextClassifier(nn.Module):
         Raises:
             ValueError: Если ``pooling`` не входит в ``_VALID_POOLING``.
         """
-        pass
+        super().__init__()
+        if pooling not in self._VALID_POOLING:
+            raise ValueError(f"pooling must be one of {self._VALID_POOLING}, got {pooling!r}")
+        self.pooling = pooling
+        self.pad_idx = pad_idx
+        self.encoder = TransformerEncoder(
+            vocab_size=vocab_size,
+            d_model=d_model,
+            num_heads=num_heads,
+            d_ff=d_ff,
+            num_layers=num_layers,
+            max_len=max_len,
+            dropout=dropout,
+            pad_idx=pad_idx,
+        )
+        self.dropout = nn.Dropout(dropout)
+        self.head = nn.Linear(d_model, num_classes)
 
     def forward(
         self,
@@ -196,4 +227,11 @@ class TextClassifier(nn.Module):
         Returns:
             Логиты ``(batch_size, num_classes)``.
         """
-        pass
+        if attention_mask is None:
+            attention_mask = input_ids != self.pad_idx
+        hidden = self.encoder(input_ids, attention_mask)
+        if self.pooling == "cls":
+            pooled = hidden[:, 0]
+        else:
+            pooled = masked_mean_pooling(hidden, attention_mask)
+        return self.head(self.dropout(pooled))
