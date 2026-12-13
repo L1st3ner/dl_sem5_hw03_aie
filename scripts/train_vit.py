@@ -127,7 +127,18 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            if not name.startswith("head."):
+                param.requires_grad = False
+
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({trainable / total:.3%})")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +213,23 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+
+    def make_loader(split):
+        is_train = split == "train"
+        transform = train_transform if is_train else eval_transform
+        return DataLoader(
+            HFImageDataset(dataset[split], transform),
+            batch_size=batch_size,
+            shuffle=is_train,
+            drop_last=is_train,
+            num_workers=num_workers,
+            pin_memory=torch.cuda.is_available(),
+            persistent_workers=num_workers > 0,
+        )
+
+    return make_loader("train"), make_loader("validation"), make_loader("test")
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +363,37 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    params = [p for p in model.parameters() if p.requires_grad]
+    optimizer = AdamW(params, lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(epochs):
+        model.train()
+        running_loss = 0.0
+        total_samples = 0
+        for images, labels in train_loader:
+            images = images.to(device)
+            labels = labels.to(device)
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * labels.size(0)
+            total_samples += labels.size(0)
+
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history["train_loss"].append(running_loss / total_samples)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(f"Epoch {epoch + 1}/{epochs} | Val loss: {val_loss:.4f} | Val accuracy: {val_acc:.4f}")
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +467,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    set_seed(args.seed)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"Device: {args.device}")
@@ -494,7 +552,7 @@ def main() -> None:
 
     save_loss_curve(history, RESULTS_DIR / "loss_curve.png")
 
-    torch.save(model.state_dict(), RESULTS_DIR / "model.pt")
+    torch.save(model.cpu().state_dict(), RESULTS_DIR / "model.pt")
 
     print("-" * 60)
     print(f"Done. Artifacts saved to {RESULTS_DIR.resolve()}/")
