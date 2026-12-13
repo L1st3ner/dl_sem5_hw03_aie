@@ -63,7 +63,20 @@ class PatchEmbedding(nn.Module):
             patch_size: Размер патча.
             d_model: Размерность эмбеддинга.
         """
-        pass
+        super().__init__()
+        self.in_channels = in_channels
+        self.patch_size = patch_size
+        self.d_model = d_model
+        # свёртка с kernel = stride = P эквивалентна Linear(C * P * P, d_model),
+        # применённому к каждому патчу отдельно: окна не пересекаются,
+        # а веса у всех патчей общие
+        self.proj = nn.Conv2d(
+            in_channels,
+            d_model,
+            kernel_size=patch_size,
+            stride=patch_size,
+            padding=0,
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Преобразует батч изображений в последовательность патч-эмбеддингов.
@@ -88,4 +101,19 @@ class PatchEmbedding(nn.Module):
         Raises:
             ValueError: Если ``H`` или ``W`` не делится на ``patch_size``.
         """
-        pass
+        if x.dim() != 4:
+            raise ValueError(
+                f"PatchEmbedding expects input of shape (B, C, H, W), got {tuple(x.shape)}"
+            )
+        height, width = x.shape[-2:]
+        p = self.patch_size
+        if height % p != 0 or width % p != 0:
+            # без этой проверки Conv2d молча отбросит правый и нижний край картинки
+            raise ValueError(
+                f"Image size {height}x{width} is not divisible by patch_size={p}: "
+                f"H % {p} = {height % p}, W % {p} = {width % p}"
+            )
+
+        x = self.proj(x)  # (B, d_model, H/P, W/P)
+        x = x.flatten(2)  # (B, d_model, N), патчи идут построчно
+        return x.transpose(1, 2)  # (B, N, d_model)

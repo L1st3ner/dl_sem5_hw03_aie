@@ -15,6 +15,12 @@ import torch.nn as nn
 from modules.transformer import TransformerEncoder
 
 
+def _masked_mean(x: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
+    """Среднее ``(B, L, D) -> (B, D)`` только по позициям с ``mask == True``."""
+    mask = attention_mask.unsqueeze(-1).to(x.dtype)  # (B, L, 1)
+    return (x * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1.0)
+
+
 # ======================================================================
 # Задание B3.2a. Transformer-регрессор
 # ======================================================================
@@ -68,7 +74,9 @@ class SmilesTransformerRegressor(nn.Module):
 
         Не забудьте вызвать ``super().__init__()``.
         """
-        pass
+        super().__init__()
+        self.encoder = TransformerEncoder(vocab_size, d_model, num_heads, d_ff, num_layers, max_len, dropout, pad_idx)
+        self.head = nn.Linear(d_model, 1)  # регрессия: без активации на выходе
 
     def forward(
         self,
@@ -94,7 +102,8 @@ class SmilesTransformerRegressor(nn.Module):
         Returns:
             Тензор ``(B, 1)``, ``torch.float``.
         """
-        pass
+        hidden = self.encoder(input_ids, attention_mask)  # (B, L, d_model)
+        return self.head(_masked_mean(hidden, attention_mask))
 
 
 # ======================================================================
@@ -144,7 +153,11 @@ class BagOfTokensBaseline(nn.Module):
         Raises:
             ValueError: Если ``vocab_size < 1`` или ``embed_dim < 1``.
         """
-        pass
+        super().__init__()
+        if vocab_size < 1 or embed_dim < 1:
+            raise ValueError(f"vocab_size and embed_dim must be >= 1, got {vocab_size} and {embed_dim}")
+        self.embed = nn.Embedding(vocab_size, embed_dim, padding_idx=pad_idx)
+        self.head = nn.Linear(embed_dim, 1)
 
     def forward(
         self,
@@ -167,4 +180,5 @@ class BagOfTokensBaseline(nn.Module):
         Returns:
             Тензор ``(B, 1)``, ``torch.float``.
         """
-        pass
+        # среднее эмбеддингов не зависит от порядка токенов: CCO и OCC неразличимы
+        return self.head(_masked_mean(self.embed(input_ids), attention_mask))

@@ -74,4 +74,36 @@ def train_regressor(
     Raises:
         ValueError: Если ``epochs < 1`` или ``lr <= 0``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError(f"epochs must be >= 1, got {epochs}")
+    if lr <= 0:
+        raise ValueError(f"lr must be > 0, got {lr}")
+
+    model.to(device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    criterion = nn.MSELoss()
+
+    history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
+    for _ in range(epochs):
+        model.train()
+        running_sq, running_n = 0.0, 0
+        for batch in train_loader:
+            input_ids = batch["input_ids"].to(device)
+            attention_mask = batch["attention_mask"].to(device)
+            target = batch["target"].to(device)
+
+            optimizer.zero_grad(set_to_none=True)
+            # (B, 1) -> (B,): иначе MSE молча посчитает (B, B) попарных разностей
+            preds = model(input_ids, attention_mask).squeeze(-1)
+            loss = criterion(preds, target)
+            loss.backward()
+            optimizer.step()
+
+            running_sq += loss.item() * target.numel()
+            running_n += target.numel()
+
+        history["train_loss"].append(running_sq / max(running_n, 1))
+        # evaluate_mse сам вернет модель в train(), если она была в нем
+        history["val_loss"].append(evaluate_mse(model, val_loader, device=device))
+
+    return history
