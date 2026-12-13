@@ -220,6 +220,10 @@ class TokenEmbeddingPipeline(nn.Module):
         self.layer_norm = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
         self.dropout = nn.Dropout(dropout)
 
+    @property
+    def token_embedding(self) -> nn.Embedding:
+        return self.embedding
+
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Пропускает входные идентификаторы через эмбеддинг-пайплайн.
 
@@ -240,7 +244,7 @@ class TokenEmbeddingPipeline(nn.Module):
         Raises:
             ValueError: Если ``seq_len > max_len``.
         """
-        x = self.embedding(input_ids) * math.sqrt(self.d_model)
+        x = self.token_embedding(input_ids) * math.sqrt(self.d_model)
         seq_len = input_ids.size(1)
         if seq_len > self.max_len:
             raise ValueError(f"Sequence length {seq_len} exceeds max_len {self.max_len}")
