@@ -225,7 +225,7 @@ class TokenEmbeddingPipeline(nn.Module):
         self.pad_idx = pad_idx
         self.pos_type = pos_encoding
 
-        self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
+        self.token_embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
         if pos_encoding == "sinusoidal":
             pe = sinusoidal_positional_encoding(max_len, d_model)
             self.register_buffer("positional_encoding", pe, persistent=False)
@@ -259,7 +259,7 @@ class TokenEmbeddingPipeline(nn.Module):
         if seq_len > self.max_len:
             raise ValueError(f"seq_len ({seq_len}) exceeds max_len ({self.max_len}).")
 
-        x = self.embedding(input_ids) * math.sqrt(self.d_model)
+        x = self.token_embedding(input_ids) * math.sqrt(self.d_model)
 
         if self.pos_type == "sinusoidal":
             x = x + self.positional_encoding[:seq_len, :]
