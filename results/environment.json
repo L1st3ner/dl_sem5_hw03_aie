@@ -1,0 +1,13 @@
+{
+  "python": "3.13.0",
+  "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "versions": {
+    "torch": "2.11.0+cu128",
+    "torchvision": "0.26.0+cu128",
+    "numpy": "2.2.6",
+    "timm": "1.0.30",
+    "datasets": "4.8.5",
+    "scikit-learn": "1.6.1",
+    "matplotlib": "3.11.1"
+  }
+}

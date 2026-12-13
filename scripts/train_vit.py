@@ -18,6 +18,8 @@ import random
 import time
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import timm
@@ -127,7 +129,16 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model('vit_tiny_patch16_224', pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+    if freeze_backbone:
+        for name, parameter in model.named_parameters():
+            parameter.requires_grad = name.startswith('head.')
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f'Total parameters: {total:,}')
+    print(f'Trainable parameters: {trainable:,} ({100*trainable/total:.3f}%)')
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +213,17 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    dataset = load_dataset('timm/eurosat-rgb')
+    train_transform, eval_transform = _build_transforms(img_size)
+    loaders = []
+    for split in ['train', 'validation', 'test']:
+        is_train = split == 'train'
+        wrapped = HFImageDataset(dataset[split], train_transform if is_train else eval_transform)
+        loaders.append(DataLoader(wrapped, batch_size=batch_size, shuffle=is_train,
+                                  drop_last=is_train, num_workers=num_workers,
+                                  pin_memory=torch.cuda.is_available(),
+                              persistent_workers=num_workers > 0))
+    return tuple(loaders)
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +357,34 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW((p for p in model.parameters() if p.requires_grad), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = dict(train_loss=[], val_loss=[], val_acc=[])
+    for epoch in range(epochs):
+        model.train()
+        running_loss, total_samples = 0.0, 0
+        for images, labels in tqdm(train_loader, desc=f'Epoch {epoch+1}/{epochs}', leave=False):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * images.size(0)
+            total_samples += images.size(0)
+        scheduler.step()
+        train_loss = running_loss / total_samples
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history['train_loss'].append(float(train_loss))
+        history['val_loss'].append(float(val_loss))
+        history['val_acc'].append(float(val_acc))
+        print(f'Epoch {epoch+1}/{epochs}: train_loss={train_loss:.4f}, '
+              f'val_loss={val_loss:.4f}, val_acc={val_acc:.4f}', flush=True)
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +458,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    set_seed(args.seed)
+    torch.set_num_threads(min(4, torch.get_num_threads()))
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"Device: {args.device}")
@@ -458,13 +508,6 @@ def main() -> None:
     test_loss, test_acc = evaluate(model, test_loader, criterion, args.device)
     print(f"Test loss: {test_loss:.4f} | Test accuracy: {test_acc:.4f}")
 
-    # ----- confusion matrix -----
-    print("Building confusion matrix...")
-    preds, labels = collect_predictions(model, test_loader, args.device)
-    save_confusion_matrix(
-        preds, labels, EUROSAT_CLASSES, RESULTS_DIR / "confusion_matrix.png"
-    )
-
     # ----- артефакты -----
     print("Saving artifacts...")
 
@@ -492,9 +535,16 @@ def main() -> None:
     with open(RESULTS_DIR / "metrics.json", "w") as f:
         json.dump(metrics, f, indent=2)
 
-    save_loss_curve(history, RESULTS_DIR / "loss_curve.png")
-
     torch.save(model.state_dict(), RESULTS_DIR / "model.pt")
+
+    # ----- confusion matrix -----
+    print("Building confusion matrix...")
+    preds, labels = collect_predictions(model, test_loader, args.device)
+    save_confusion_matrix(
+        preds, labels, EUROSAT_CLASSES, RESULTS_DIR / "confusion_matrix.png"
+    )
+
+    save_loss_curve(history, RESULTS_DIR / "loss_curve.png")
 
     print("-" * 60)
     print(f"Done. Artifacts saved to {RESULTS_DIR.resolve()}/")
