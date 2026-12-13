@@ -127,7 +127,16 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+    if freeze_backbone:
+        for name, parameter in model.named_parameters():
+            parameter.requires_grad = name.startswith("head.")
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total:,}")
+    print(f"Trainable parameters: {trainable:,} ({100 * trainable / total:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +211,15 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    loaders = []
+    for split in ["train", "validation", "test"]:
+        is_train = split == "train"
+        wrapped = HFImageDataset(dataset[split], train_transform if is_train else eval_transform)
+        loaders.append(DataLoader(wrapped, batch_size=batch_size, shuffle=is_train, drop_last=is_train,
+                                  num_workers=num_workers, pin_memory=torch.cuda.is_available()))
+    return tuple(loaders)
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +353,33 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    if epochs < 1 or lr <= 0:
+        raise ValueError("epochs and lr must be positive")
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW((p for p in model.parameters() if p.requires_grad), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+    for epoch in range(epochs):
+        model.train()
+        running_loss = 0.0
+        total_samples = 0
+        for images, labels in train_loader:
+            images, labels = images.to(device), labels.to(device)
+            optimizer.zero_grad(set_to_none=True)
+            loss = criterion(model(images), labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * images.size(0)
+            total_samples += images.size(0)
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history["train_loss"].append(running_loss / total_samples)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(f"Epoch {epoch + 1}/{epochs}: train_loss={history['train_loss'][-1]:.4f}, val_loss={val_loss:.4f}, val_acc={val_acc:.4f}", flush=True)
+    return history
 
 
 # ---------------------------------------------------------------------------

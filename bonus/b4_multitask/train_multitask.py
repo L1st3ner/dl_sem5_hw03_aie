@@ -66,4 +66,30 @@ def train_multitask(
            e. Записать в историю.
         4. Вернуть историю.
     """
-    pass
+    if epochs < 1 or lr <= 0:
+        raise ValueError("epochs and lr must be positive")
+    model.to(device)
+    criterion = MultiTaskLoss(alpha)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    history = {"train_loss": [], "val_cls_acc": [], "val_reg_mse": []}
+    for epoch in range(epochs):
+        model.train()
+        running_loss = 0.0
+        total_samples = 0
+        for batch in train_loader:
+            images = batch["image"].to(device)
+            cls_target = batch["cls_target"].to(device)
+            reg_target = batch["reg_target"].to(device)
+            optimizer.zero_grad(set_to_none=True)
+            out = model(images)
+            loss = criterion(out["cls_logits"], out["reg_pred"], cls_target, reg_target)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * images.size(0)
+            total_samples += images.size(0)
+        metrics = evaluate_multitask(model, val_loader, device=device)
+        history["train_loss"].append(running_loss / total_samples)
+        history["val_cls_acc"].append(metrics["cls_accuracy"])
+        history["val_reg_mse"].append(metrics["reg_mse"])
+        print(f"Epoch {epoch + 1}/{epochs}: train_loss={history['train_loss'][-1]:.4f}, val_cls_acc={metrics['cls_accuracy']:.4f}, val_reg_mse={metrics['reg_mse']:.6f}", flush=True)
+    return history

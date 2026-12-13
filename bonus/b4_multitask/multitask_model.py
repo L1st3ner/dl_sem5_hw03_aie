@@ -53,7 +53,12 @@ class MultiTaskViT(nn.Module):
         d_model: int,
         num_classes: int = 10,
     ) -> None:
-        pass
+        super().__init__()
+        if d_model < 1 or num_classes < 1:
+            raise ValueError("d_model and num_classes must be positive")
+        self.backbone = backbone
+        self.cls_head = nn.Linear(d_model, num_classes)
+        self.reg_head = nn.Linear(d_model, 1)
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         """Прямой проход multi-task модели.
@@ -66,4 +71,5 @@ class MultiTaskViT(nn.Module):
                 - ``"cls_logits"``: ``(B, num_classes)`` FloatTensor,
                 - ``"reg_pred"``: ``(B, 1)`` FloatTensor.
         """
-        pass
+        features = self.backbone(x)
+        return {"cls_logits": self.cls_head(features), "reg_pred": self.reg_head(features)}
