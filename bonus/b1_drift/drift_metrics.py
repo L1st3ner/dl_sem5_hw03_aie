@@ -75,7 +75,36 @@ def mmd_rbf(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError("X and Y must be 2D tensors")
+    if X.size(0) == 0 or Y.size(0) == 0:
+        raise ValueError("X and Y must not be empty")
+    if X.size(1) != Y.size(1):
+        raise ValueError("X and Y must have the same feature dimension")
+
+    if gamma is None:
+        z = torch.cat((X, Y), dim=0)
+        distances_z = _pairwise_squared_distances(z, z)
+        upper_mask = torch.triu(
+            torch.ones_like(distances_z, dtype=torch.bool), diagonal=1
+        )
+        upper_distances = distances_z[upper_mask]
+        median_distance = upper_distances.median()
+
+        if median_distance.item() == 0.0:
+            gamma = 1.0
+        else:
+            gamma = 1.0 / (2.0 * median_distance.item())
+
+    distances_xx = _pairwise_squared_distances(X, X)
+    distances_xy = _pairwise_squared_distances(X, Y)
+    distances_yy = _pairwise_squared_distances(Y, Y)
+
+    kernel_xx = torch.exp(-gamma * distances_xx)
+    kernel_xy = torch.exp(-gamma * distances_xy)
+    kernel_yy = torch.exp(-gamma * distances_yy)
+
+    return kernel_xx.mean() - 2.0 * kernel_xy.mean() + kernel_yy.mean()
 
 
 # ======================================================================
@@ -103,7 +132,19 @@ def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError("X and Y must be 2D tensors")
+    if X.size(0) == 0 or Y.size(0) == 0:
+        raise ValueError("X and Y must not be empty")
+    if X.size(1) != Y.size(1):
+        raise ValueError("X and Y must have the same feature dimension")
+
+    centroid_x = X.mean(dim=0)
+    centroid_y = Y.mean(dim=0)
+    cosine_similarity = F.cosine_similarity(
+        centroid_x, centroid_y, dim=0, eps=1e-12
+    )
+    return 1.0 - cosine_similarity
 
 
 # ======================================================================
@@ -146,7 +187,44 @@ def sliced_wasserstein_distance(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             выборка пуста или ``n_projections < 1``.
     """
-    pass
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError("X and Y must be 2D tensors")
+    if X.size(0) == 0 or Y.size(0) == 0:
+        raise ValueError("X and Y must not be empty")
+    if X.size(1) != Y.size(1):
+        raise ValueError("X and Y must have the same feature dimension")
+    if n_projections < 1:
+        raise ValueError("n_projections must be >= 1")
+
+    generator = None
+    if seed is not None:
+        generator = torch.Generator(device=X.device).manual_seed(int(seed))
+
+    directions = torch.randn(
+        n_projections,
+        X.size(1),
+        device=X.device,
+        dtype=X.dtype,
+        generator=generator,
+    )
+    directions = directions / directions.norm(dim=1, keepdim=True).clamp_min(1e-12)
+
+    projections_x = (X @ directions.T).sort(dim=0).values
+    projections_y = (Y @ directions.T).sort(dim=0).values
+
+    if X.size(0) != Y.size(0):
+        target_size = max(X.size(0), Y.size(0))
+        quantile_grid = torch.linspace(
+            0.0,
+            1.0,
+            steps=target_size,
+            device=X.device,
+            dtype=X.dtype,
+        )
+        projections_x = _quantile_resample(projections_x, quantile_grid)
+        projections_y = _quantile_resample(projections_y, quantile_grid)
+
+    return (projections_x - projections_y).abs().mean()
 
 
 def _quantile_resample(
