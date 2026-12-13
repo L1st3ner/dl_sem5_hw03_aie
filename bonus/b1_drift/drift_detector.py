@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from itertools import combinations
 from typing import Any, Callable
 
 import torch
@@ -22,6 +23,9 @@ _METRICS: dict[str, Callable[..., torch.Tensor]] = {
     "cosine": cosine_centroid_distance,
     "swd": sliced_wasserstein_distance,
 }
+
+_THRESHOLD_SIGMAS = 3.0
+_MIN_REFERENCE_WINDOWS = 2
 
 
 class DriftDetector:
@@ -100,7 +104,39 @@ class DriftDetector:
                 ``window_size`` сэмплов, или для адаптивного порога
                 нужно ``>= 2 * window_size`` сэмплов.
         """
-        pass
+        if reference.dim() != 2:
+            raise ValueError(f"reference must be 2D, got {reference.dim()}D")
+        if reference.size(0) < self.window_size:
+            raise ValueError(
+                f"reference has {reference.size(0)} samples, "
+                f"need at least window_size={self.window_size}"
+            )
+
+        if self.threshold is None:
+            fitted_threshold = self._compute_adaptive_threshold(reference)
+        else:
+            fitted_threshold = float(self.threshold)
+
+        self._reference = reference
+        self._fitted_threshold = fitted_threshold
+
+    def _compute_adaptive_threshold(self, reference: torch.Tensor) -> float:
+        n_windows = reference.size(0) // self.window_size
+        if n_windows < _MIN_REFERENCE_WINDOWS:
+            raise ValueError(
+                f"Adaptive threshold needs at least "
+                f"{_MIN_REFERENCE_WINDOWS * self.window_size} reference samples, "
+                f"got {reference.size(0)}"
+            )
+
+        windows = reference[: n_windows * self.window_size].split(self.window_size)
+        pairwise_distances = torch.tensor(
+            [self._compute_distance(a, b) for a, b in combinations(windows, 2)],
+            dtype=torch.float64,
+        )
+        mean = pairwise_distances.mean()
+        std = pairwise_distances.std(unbiased=False)
+        return float(mean + _THRESHOLD_SIGMAS * std)
 
     # ------------------------------------------------------------------
     # Задание B1.3b — detect
@@ -136,4 +172,35 @@ class DriftDetector:
             ValueError: Если ``stream`` не 2D или размерности
                 не совпадают с референсом.
         """
-        pass
+        if self._reference is None or self._fitted_threshold is None:
+            raise RuntimeError("DriftDetector is not fitted. Call fit() first.")
+        if stream.dim() != 2:
+            raise ValueError(f"stream must be 2D, got {stream.dim()}D")
+        if stream.size(1) != self._reference.size(1):
+            raise ValueError(
+                f"stream feature dimension {stream.size(1)} does not match "
+                f"reference dimension {self._reference.size(1)}"
+            )
+
+        window_starts = range(0, stream.size(0) - self.window_size + 1, self.step)
+        distances = [
+            self._compute_distance(
+                stream[start : start + self.window_size], self._reference
+            )
+            for start in window_starts
+        ]
+        drift_index = next(
+            (
+                start
+                for start, distance in zip(window_starts, distances)
+                if distance > self._fitted_threshold
+            ),
+            None,
+        )
+
+        return {
+            "drift_detected": drift_index is not None,
+            "drift_index": drift_index,
+            "distances": distances,
+            "threshold": self._fitted_threshold,
+        }
