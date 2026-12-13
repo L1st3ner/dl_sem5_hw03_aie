@@ -10,6 +10,7 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
+from modules import embeddings
 from modules.attention import MultiHeadAttention
 from modules.embeddings import TokenEmbeddingPipeline
 
@@ -75,7 +76,18 @@ class TransformerEncoderBlock(nn.Module):
             d_ff: Внутренняя размерность FFN.
             dropout: Вероятность dropout.
         """
-        pass
+        super().__init__()
+
+        self.norm1 = nn.LayerNorm(d_model)
+        self.self_attn = MultiHeadAttention(d_model, num_heads)
+        self.dropout1 = nn.Dropout(dropout)
+
+        self.norm2 = nn.LayerNorm(d_model)
+        self.linear1 = nn.Linear(d_model, d_ff)
+        self.gelu = nn.GELU()
+        self.dropout2 = nn.Dropout(dropout)
+        self.linear2 = nn.Linear(d_ff, d_model)
+        self.dropout3 = nn.Dropout(dropout)
 
     def forward(
         self,
@@ -113,7 +125,18 @@ class TransformerEncoderBlock(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len, d_model)``.
         """
-        pass
+        residual = x
+
+        x = self.norm1(x)
+        attn = self.self_attn(x, x, x, mask)
+        x = residual + self.dropout1(attn)
+
+        residual = x
+        x = self.norm2(x)
+        x = self.linear2(self.dropout2(self.gelu(self.linear1(x))))
+        x = residual + self.dropout3(x)
+
+        return x
 
 
 # ======================================================================
@@ -182,7 +205,19 @@ class TransformerEncoder(nn.Module):
             dropout: Dropout probability.
             pad_idx: Индекс паддинг-токена.
         """
-        pass
+        super().__init__()
+
+        self.embedding = TokenEmbeddingPipeline(
+            vocab_size=vocab_size,
+            d_model=d_model,
+            max_len=max_len,
+            dropout=dropout,
+            pad_idx=pad_idx
+        )
+
+        self.layers = nn.ModuleList([TransformerEncoderBlock(d_model=d_model, num_heads=num_heads, d_ff=d_ff, dropout=dropout) for _ in range(num_layers)])
+
+        self.final_norm = nn.LayerNorm(d_model)
 
     def forward(
         self,
@@ -214,4 +249,11 @@ class TransformerEncoder(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len, d_model)``.
         """
-        pass
+        x = self.embedding(input_ids)
+        if attention_mask is not None and attention_mask.dim() == 2:
+            attention_mask = attention_mask.unsqueeze(1)
+
+        for layer in self.layers:
+            x = layer(x, attention_mask)
+
+        return self.final_norm(x)
