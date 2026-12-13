@@ -68,7 +68,18 @@ class SmilesTransformerRegressor(nn.Module):
 
         Не забудьте вызвать ``super().__init__()``.
         """
-        pass
+        super().__init__()
+        self.encoder = TransformerEncoder(
+            vocab_size=vocab_size,
+            d_model=d_model,
+            num_heads=num_heads,
+            d_ff=d_ff,
+            num_layers=num_layers,
+            max_len=max_len,
+            dropout=dropout,
+            pad_idx=pad_idx,
+        )
+        self.head = nn.Linear(d_model, 1)
 
     def forward(
         self,
@@ -94,7 +105,10 @@ class SmilesTransformerRegressor(nn.Module):
         Returns:
             Тензор ``(B, 1)``, ``torch.float``.
         """
-        pass
+        hidden = self.encoder(input_ids, attention_mask)
+        mask = attention_mask.unsqueeze(-1).to(hidden.dtype)
+        pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1.0)
+        return self.head(pooled)
 
 
 # ======================================================================
@@ -144,7 +158,13 @@ class BagOfTokensBaseline(nn.Module):
         Raises:
             ValueError: Если ``vocab_size < 1`` или ``embed_dim < 1``.
         """
-        pass
+        super().__init__()
+        if vocab_size < 1:
+            raise ValueError(f"vocab_size must be >= 1, got {vocab_size}")
+        if embed_dim < 1:
+            raise ValueError(f"embed_dim must be >= 1, got {embed_dim}")
+        self.embed = nn.Embedding(vocab_size, embed_dim, padding_idx=pad_idx)
+        self.head = nn.Linear(embed_dim, 1)
 
     def forward(
         self,
@@ -167,4 +187,7 @@ class BagOfTokensBaseline(nn.Module):
         Returns:
             Тензор ``(B, 1)``, ``torch.float``.
         """
-        pass
+        emb = self.embed(input_ids)
+        mask = attention_mask.unsqueeze(-1).to(emb.dtype)
+        pooled = (emb * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1.0)
+        return self.head(pooled)
