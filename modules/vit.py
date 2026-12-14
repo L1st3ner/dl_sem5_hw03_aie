@@ -7,11 +7,7 @@ Implements:
 from __future__ import annotations
 
 import torch
-import torch.nn as nn
-
-from modules.embeddings import LearnablePositionalEmbedding
-from modules.transformer import TransformerEncoderBlock
-
+from torch import nn
 
 # ======================================================================
 # Задание 4.1. Patch Embedding
@@ -63,7 +59,17 @@ class PatchEmbedding(nn.Module):
             patch_size: Размер патча.
             d_model: Размерность эмбеддинга.
         """
-        pass
+        super().__init__()
+        self.in_channels = in_channels
+        self.patch_size = patch_size
+        self.d_model = d_model
+        self.proj = nn.Conv2d(
+            in_channels,
+            d_model,
+            kernel_size=patch_size,
+            stride=patch_size,
+            padding=0,
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Преобразует батч изображений в последовательность патч-эмбеддингов.
@@ -88,4 +94,15 @@ class PatchEmbedding(nn.Module):
         Raises:
             ValueError: Если ``H`` или ``W`` не делится на ``patch_size``.
         """
-        pass
+        _, _, height, width = x.shape
+        if height % self.patch_size != 0 or width % self.patch_size != 0:
+            raise ValueError(
+                f"Image size ({height}, {width}) must be divisible by "
+                f"patch_size={self.patch_size} "
+                f"(remainders: H%{self.patch_size}={height % self.patch_size}, "
+                f"W%{self.patch_size}={width % self.patch_size})"
+            )
+
+        x = self.proj(x)
+        x = x.flatten(2).transpose(1, 2)
+        return x
