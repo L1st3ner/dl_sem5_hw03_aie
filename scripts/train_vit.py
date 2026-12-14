@@ -127,7 +127,24 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+
+    if freeze_backbone:
+        for name, parameter in model.named_parameters():
+            if not name.startswith("head."):
+                parameter.requires_grad = False
+
+    total_params = sum(parameter.numel() for parameter in model.parameters())
+    trainable_params = sum(
+        parameter.numel()
+        for parameter in model.parameters()
+        if parameter.requires_grad
+    )
+    percentage = 100.0 * trainable_params / total_params if total_params else 0.0
+    print(f"Total parameters:     {total_params:,}")
+    print(f"Trainable parameters: {trainable_params:,} ({percentage:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +219,37 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    pin_memory = torch.cuda.is_available()
+
+    train_dataset = HFImageDataset(dataset["train"], transform=train_transform)
+    val_dataset = HFImageDataset(dataset["validation"], transform=eval_transform)
+    test_dataset = HFImageDataset(dataset["test"], transform=eval_transform)
+
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +383,58 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be at least 1")
+
+    set_seed(seed)
+    model = model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    trainable_parameters = [
+        parameter for parameter in model.parameters() if parameter.requires_grad
+    ]
+    if not trainable_parameters:
+        raise ValueError("model has no trainable parameters")
+
+    optimizer = AdamW(trainable_parameters, lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in tqdm(range(1, epochs + 1), desc="Epochs"):
+        model.train()
+        running_loss = 0.0
+        num_samples = 0
+
+        for images, labels in tqdm(train_loader, desc="Training", leave=False):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            batch_size = labels.size(0)
+            running_loss += loss.item() * batch_size
+            num_samples += batch_size
+
+        if num_samples == 0:
+            raise ValueError("train_loader produced no batches")
+
+        scheduler.step()
+        train_loss = running_loss / num_samples
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+
+        print(
+            f"Epoch {epoch}/{epochs} | "
+            f"train_loss={train_loss:.4f} | "
+            f"val_loss={val_loss:.4f} | val_acc={val_acc:.4f}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -425,6 +523,7 @@ def main() -> None:
     )
 
     # ----- модель -----
+    set_seed(args.seed)
     model = get_pretrained_vit(
         num_classes=NUM_CLASSES,
         freeze_backbone=not args.unfreeze_backbone,
