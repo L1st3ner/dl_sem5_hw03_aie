@@ -127,7 +127,17 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+    if freeze_backbone:
+        for name, parameter in model.named_parameters():
+            parameter.requires_grad_(name.startswith("head."))
+
+    total_params = sum(parameter.numel() for parameter in model.parameters())
+    trainable_params = sum(parameter.numel() for parameter in model.parameters() if parameter.requires_grad)
+    print(f"Total parameters:     {total_params:,}")
+    print(f"Trainable parameters: {trainable_params:,} ({100 * trainable_params / total_params:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +212,20 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    loader_kwargs = {
+        "batch_size": batch_size,
+        "num_workers": num_workers,
+        "pin_memory": torch.cuda.is_available(),
+    }
+    train_loader = DataLoader(
+        HFImageDataset(hf_dataset["train"], train_transform),
+        shuffle=True, drop_last=True, **loader_kwargs,
+    )
+    val_loader = DataLoader(HFImageDataset(hf_dataset["validation"], eval_transform), **loader_kwargs)
+    test_loader = DataLoader(HFImageDataset(hf_dataset["test"], eval_transform), **loader_kwargs)
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +359,39 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(
+        (parameter for parameter in model.parameters() if parameter.requires_grad),
+        lr=lr, weight_decay=0.01,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        samples = 0
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            loss = criterion(model(images), labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * images.size(0)
+            samples += images.size(0)
+
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        train_loss = running_loss / samples
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(f"Epoch {epoch}/{epochs} | train loss: {train_loss:.4f} | val loss: {val_loss:.4f} | val acc: {val_acc:.4f}")
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +465,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    set_seed(args.seed)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"Device: {args.device}")
