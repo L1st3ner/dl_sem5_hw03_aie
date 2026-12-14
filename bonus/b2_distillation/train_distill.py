@@ -85,7 +85,42 @@ def train_student_with_distillation(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+    set_seed(seed)
+    student.to(device)
+    teacher.to(device)
+    teacher.eval()
+    teacher.requires_grad_(False)
+    criterion_train = DistillationLoss(alpha=alpha, temperature=temperature)
+    criterion_eval = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for _ in range(epochs):
+        student.train()
+        running_loss = 0.0
+        samples = 0
+        for images, labels in train_loader:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            with torch.no_grad():
+                teacher_logits = teacher(images)
+            loss = criterion_train(student(images), teacher_logits, labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * images.size(0)
+            samples += images.size(0)
+
+        scheduler.step()
+        val_loss, val_acc = evaluate(student, val_loader, criterion_eval, device)
+        history["train_loss"].append(running_loss / samples)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+
+    return history
 
 
 # ======================================================================
@@ -128,4 +163,33 @@ def train_student_baseline(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+    set_seed(seed)
+    student.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for _ in range(epochs):
+        student.train()
+        running_loss = 0.0
+        samples = 0
+        for images, labels in train_loader:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            loss = criterion(student(images), labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * images.size(0)
+            samples += images.size(0)
+
+        scheduler.step()
+        val_loss, val_acc = evaluate(student, val_loader, criterion, device)
+        history["train_loss"].append(running_loss / samples)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+
+    return history
