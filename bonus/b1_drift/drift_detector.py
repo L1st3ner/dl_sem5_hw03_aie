@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from itertools import combinations
+from statistics import fmean, pstdev
 from typing import Any, Callable
 
 import torch
@@ -100,7 +102,19 @@ class DriftDetector:
                 ``window_size`` сэмплов, или для адаптивного порога
                 нужно ``>= 2 * window_size`` сэмплов.
         """
-        pass
+        if reference.ndim != 2 or len(reference) < self.window_size:
+            raise ValueError("reference must be 2D and contain at least one full window")
+        if self.threshold is None:
+            windows = reference.split(self.window_size)
+            full_windows = windows[:len(reference) // self.window_size]
+            if len(full_windows) < 2:
+                raise ValueError("Adaptive threshold requires at least two full reference windows")
+            distances = [self._compute_distance(left, right) for left, right in combinations(full_windows, 2)]
+            threshold = fmean(distances) + 3 * pstdev(distances)
+        else:
+            threshold = float(self.threshold)
+        self._reference = reference.detach().clone()
+        self._fitted_threshold = threshold
 
     # ------------------------------------------------------------------
     # Задание B1.3b — detect
@@ -136,4 +150,23 @@ class DriftDetector:
             ValueError: Если ``stream`` не 2D или размерности
                 не совпадают с референсом.
         """
-        pass
+        if self._reference is None or self._fitted_threshold is None:
+            raise RuntimeError("Call fit() before detect()")
+        if stream.ndim != 2 or stream.size(1) != self._reference.size(1):
+            raise ValueError("stream must be 2D and match the reference feature size")
+
+        first = None
+        threshold = self._fitted_threshold
+        distances = []
+        for start in range(0, len(stream) - self.window_size + 1, self.step):
+            window = stream[start:start + self.window_size]
+            distance = self._compute_distance(window, self._reference)
+            distances.append(distance)
+            if distance > threshold and first is None:
+                first = start
+        return {
+            "drift_detected": first is not None,
+            "drift_index": first,
+            "distances": distances,
+            "threshold": threshold,
+        }
