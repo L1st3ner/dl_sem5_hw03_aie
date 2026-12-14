@@ -74,7 +74,7 @@ class ESOLDataset(Dataset):
         Returns:
             Количество примеров.
         """
-        pass
+        return len(self._smiles)
 
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         """Возвращает один пример датасета.
@@ -100,4 +100,7 @@ class ESOLDataset(Dataset):
         Raises:
             ValueError: Если токенизатор вернул пустую последовательность.
         """
-        pass
+        ids = self._tokenizer.encode(self._smiles[idx], add_special=True)
+        if not ids:
+            raise ValueError(f"Empty tokenization at index {idx}: {self._smiles[idx]!r}")
+        return {"input_ids": torch.tensor(ids, dtype=torch.long), "target": torch.tensor(self._targets[idx], dtype=torch.float)}
