@@ -7,6 +7,7 @@ Usage:
 Артефакты сохраняются в results/:
     - metrics.json
     - loss_curve.png
+    - confusion_matrix.png
     - model.pt
 """
 
@@ -127,7 +128,24 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+
+    if freeze_backbone:
+        for name, parameter in model.named_parameters():
+            parameter.requires_grad = name.startswith("head.")
+
+    total_params = sum(parameter.numel() for parameter in model.parameters())
+    trainable_params = sum(
+        parameter.numel() for parameter in model.parameters()
+        if parameter.requires_grad
+    )
+    print(f"Total parameters:     {total_params:,}")
+    print(
+        f"Trainable parameters: {trainable_params:,} "
+        f"({trainable_params / total_params:.3%})"
+    )
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +220,36 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    train_dataset = HFImageDataset(hf_dataset["train"], train_transform)
+    val_dataset = HFImageDataset(hf_dataset["validation"], eval_transform)
+    test_dataset = HFImageDataset(hf_dataset["test"], eval_transform)
+    pin_memory = torch.cuda.is_available()
+
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +383,55 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model = model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(
+        (parameter for parameter in model.parameters() if parameter.requires_grad),
+        lr=lr,
+        weight_decay=0.01,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        total_samples = 0
+
+        for images, labels in tqdm(
+            train_loader, desc=f"Epoch {epoch}/{epochs}", leave=False
+        ):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * images.size(0)
+            total_samples += images.size(0)
+
+        if total_samples == 0:
+            raise ValueError(
+                "train_loader produced no samples; check dataset size, "
+                "batch_size and drop_last"
+            )
+
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        train_loss = running_loss / total_samples
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+        print(
+            f"Epoch {epoch}/{epochs} | train loss: {train_loss:.4f} | "
+            f"val loss: {val_loss:.4f} | val accuracy: {val_acc:.2%}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +505,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    # Seed нужен и до создания модели, чтобы новая голова была воспроизводимой.
+    set_seed(args.seed)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"Device: {args.device}")
