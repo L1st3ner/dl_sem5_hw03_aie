@@ -52,4 +52,17 @@ def build_student_vit(
         ValueError: Если ``num_classes < 1`` или ``num_blocks``
             вне ``[1, 12]``.
     """
-    pass
+    if num_classes < 1:
+        raise ValueError(f"num_classes must be >= 1, got {num_classes}")
+    if not 1 <= num_blocks <= _MAX_BLOCKS:
+        raise ValueError(
+            f"num_blocks must be in [1, {_MAX_BLOCKS}], got {num_blocks}"
+        )
+
+    model = timm.create_model(
+        _BASE_MODEL,
+        pretrained=False,
+        num_classes=num_classes,
+    )
+    model.blocks = nn.Sequential(*list(model.blocks)[:num_blocks])
+    return model
