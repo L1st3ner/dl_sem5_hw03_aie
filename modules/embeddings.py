@@ -44,7 +44,16 @@ def sinusoidal_positional_encoding(
     Raises:
         ValueError: Если ``max_len < 1`` или ``d_model < 1``.
     """
-    pass
+    if max_len < 1 or d_model < 1:
+        raise ValueError("max_len и d_model должны быть положительными")
+
+    positions = torch.arange(max_len, dtype=torch.float32).unsqueeze(1)
+    channels = torch.arange(0, d_model, 2, dtype=torch.float32)
+    angles = positions * torch.exp(-math.log(10000.0) * channels / d_model)
+    pe = torch.empty(max_len, d_model, dtype=torch.float32)
+    pe[:, 0::2] = angles.sin()
+    pe[:, 1::2] = angles[:, : d_model // 2].cos()
+    return pe
 
 
 # ======================================================================
@@ -76,7 +85,10 @@ class LearnablePositionalEmbedding(nn.Module):
             max_len: Максимальная длина последовательности.
             d_model: Размерность эмбеддинга.
         """
-        pass
+        super().__init__()
+        if max_len < 1 or d_model < 1:
+            raise ValueError("max_len и d_model должны быть положительными")
+        self.embedding = nn.Embedding(max_len, d_model)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Прибавляет позиционные эмбеддинги к входному тензору.
@@ -90,7 +102,11 @@ class LearnablePositionalEmbedding(nn.Module):
         Raises:
             ValueError: Если ``seq_len > max_len``.
         """
-        pass
+        length = x.size(1)
+        if length > self.embedding.num_embeddings:
+            raise ValueError(f"Длина {length} превышает max_len={self.embedding.num_embeddings}")
+        positions = torch.arange(length, device=x.device)
+        return x + self.embedding(positions)
 
 
 # ======================================================================
@@ -120,7 +136,15 @@ def collate_fn(
     Raises:
         ValueError: Если ``sequences`` пуст.
     """
-    pass
+    if not sequences:
+        raise ValueError("Нельзя собрать пустой батч")
+
+    lengths = torch.tensor([len(seq) for seq in sequences], dtype=torch.long)
+    tokens = [torch.as_tensor(seq, dtype=torch.long) for seq in sequences]
+    input_ids = nn.utils.rnn.pad_sequence(tokens, batch_first=True, padding_value=pad_id)
+    # Маска определяется длинами, даже если внутри последовательности есть pad_id.
+    attention_mask = torch.arange(input_ids.size(1)) < lengths.unsqueeze(1)
+    return input_ids, attention_mask
 
 
 # ======================================================================
@@ -182,7 +206,21 @@ class TokenEmbeddingPipeline(nn.Module):
             ValueError: Если ``pos_encoding`` не входит в
                 ``_VALID_PE_TYPES``.
         """
-        pass
+        super().__init__()
+        if pos_encoding not in self._VALID_PE_TYPES:
+            raise ValueError(f"Неизвестный тип позиционного кодирования: {pos_encoding}")
+
+        self.max_len = max_len
+        self.scale = math.sqrt(d_model)
+        self.token_embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
+        self.pos_encoding = pos_encoding
+        if pos_encoding == "sinusoidal":
+            pe = sinusoidal_positional_encoding(max_len, d_model)
+            self.register_buffer("pe", pe, persistent=False)
+        else:
+            self.position_embedding = LearnablePositionalEmbedding(max_len, d_model)
+        self.layer_norm = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         """Пропускает входные идентификаторы через эмбеддинг-пайплайн.
@@ -204,4 +242,13 @@ class TokenEmbeddingPipeline(nn.Module):
         Raises:
             ValueError: Если ``seq_len > max_len``.
         """
-        pass
+        length = input_ids.size(1)
+        if length > self.max_len:
+            raise ValueError(f"Длина {length} превышает max_len={self.max_len}")
+
+        x = self.token_embedding(input_ids) * self.scale
+        if self.pos_encoding == "sinusoidal":
+            x = x + self.pe[:length]
+        else:
+            x = self.position_embedding(x)
+        return self.dropout(self.layer_norm(x))
