@@ -64,7 +64,17 @@ def scaled_dot_product_attention(
         Используйте отрицательные индексы осей (``-1``, ``-2``) и
         ``torch.matmul`` вместо фиксированных индексов.
     """
-    pass
+    d_k = query.size(-1)
+    scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(d_k)
+
+    if mask is not None:
+        scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
+
+    weights = torch.softmax(scores, dim=-1)
+    if mask is not None:
+        weights = weights.masked_fill(~mask, 0.0)
+    output = torch.matmul(weights, value)
+    return output, weights
 
 
 # ======================================================================
@@ -109,7 +119,19 @@ class MultiHeadAttention(nn.Module):
             d_model: Размерность модели.
             num_heads: Количество голов внимания.
         """
-        pass
+        super().__init__()
+        if d_model < 1 or num_heads < 1 or d_model % num_heads != 0:
+            raise ValueError(
+                "d_model must be positive and divisible by a positive num_heads"
+            )
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+        self.w_q = nn.Linear(d_model, d_model, bias=True)
+        self.w_k = nn.Linear(d_model, d_model, bias=True)
+        self.w_v = nn.Linear(d_model, d_model, bias=True)
+        self.w_o = nn.Linear(d_model, d_model, bias=True)
 
     def forward(
         self,
@@ -156,4 +178,28 @@ class MultiHeadAttention(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len_q, d_model)``.
         """
-        pass
+        batch_size, seq_len_q, _ = query.shape
+        seq_len_k = key.size(1)
+
+        projected_query = self.w_q(query).view(
+            batch_size, seq_len_q, self.num_heads, self.d_k
+        ).transpose(1, 2)
+        projected_key = self.w_k(key).view(
+            batch_size, seq_len_k, self.num_heads, self.d_k
+        ).transpose(1, 2)
+        projected_value = self.w_v(value).view(
+            batch_size, seq_len_k, self.num_heads, self.d_k
+        ).transpose(1, 2)
+
+        if mask is not None:
+            mask = mask.unsqueeze(1)
+
+        attended, _ = scaled_dot_product_attention(
+            projected_query, projected_key, projected_value, mask=mask
+        )
+        attended = (
+            attended.transpose(1, 2)
+            .contiguous()
+            .view(batch_size, seq_len_q, self.d_model)
+        )
+        return self.w_o(attended)

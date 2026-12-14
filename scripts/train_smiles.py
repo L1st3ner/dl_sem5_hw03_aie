@@ -263,13 +263,13 @@ def main() -> None:
     print(
         f"Transformer ({tf_params:,} params): "
         f"MSE={tf_metrics['transformer_mse']:.4f}, "
-        f"R²={tf_metrics['transformer_r2']:.4f}, "
+        f"R^2={tf_metrics['transformer_r2']:.4f}, "
         f"RMSE={tf_metrics['transformer_rmse_logS']:.4f} logS"
     )
     print(
         f"Baseline    ({bl_params:,} params): "
         f"MSE={bl_metrics['baseline_mse']:.4f}, "
-        f"R²={bl_metrics['baseline_r2']:.4f}, "
+        f"R^2={bl_metrics['baseline_r2']:.4f}, "
         f"RMSE={bl_metrics['baseline_rmse_logS']:.4f} logS"
     )
 
