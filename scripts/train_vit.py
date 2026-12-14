@@ -127,7 +127,16 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+    for name, parameter in model.named_parameters():
+        parameter.requires_grad_(not freeze_backbone or name.startswith("head."))
+
+    total_params = sum(parameter.numel() for parameter in model.parameters())
+    trainable_params = sum(parameter.numel() for parameter in model.parameters() if parameter.requires_grad)
+    print(f"Total parameters:     {total_params:,}")
+    print(f"Trainable parameters: {trainable_params:,} ({100 * trainable_params / total_params:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +211,26 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+    loader_options = {
+        "batch_size": batch_size,
+        "num_workers": num_workers,
+        "pin_memory": torch.cuda.is_available(),
+    }
+    train_loader = DataLoader(
+        HFImageDataset(dataset["train"], train_transform),
+        shuffle=True, drop_last=True, **loader_options,
+    )
+    val_loader = DataLoader(
+        HFImageDataset(dataset["validation"], eval_transform),
+        shuffle=False, **loader_options,
+    )
+    test_loader = DataLoader(
+        HFImageDataset(dataset["test"], eval_transform),
+        shuffle=False, **loader_options,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +364,47 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(
+        (parameter for parameter in model.parameters() if parameter.requires_grad),
+        lr=lr,
+        weight_decay=0.01,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        samples = 0
+        for images, labels in train_loader:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            loss = criterion(model(images), labels)
+            loss.backward()
+            optimizer.step()
+
+            batch_size = labels.size(0)
+            running_loss += loss.item() * batch_size
+            samples += batch_size
+
+        if samples == 0:
+            raise ValueError("The training loader produced no batches")
+        scheduler.step()
+        train_loss = running_loss / samples
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(f"Epoch {epoch:2d}/{epochs} | train loss {train_loss:.4f} | "
+              f"val loss {val_loss:.4f} | val accuracy {val_acc:.4f}")
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +480,11 @@ def main() -> None:
     args = parse_args()
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    print(f"Device: {args.device}")
+    device_name = (
+        torch.cuda.get_device_name(args.device)
+        if torch.device(args.device).type == "cuda" else args.device.upper()
+    )
+    print(f"Device: {device_name}")
     print(f"Seed:   {args.seed}")
     print(f"Epochs: {args.epochs}, batch_size: {args.batch_size}, lr: {args.lr}")
     print("-" * 60)
@@ -425,6 +497,7 @@ def main() -> None:
     )
 
     # ----- модель -----
+    set_seed(args.seed)
     model = get_pretrained_vit(
         num_classes=NUM_CLASSES,
         freeze_backbone=not args.unfreeze_backbone,
@@ -461,6 +534,8 @@ def main() -> None:
     # ----- confusion matrix -----
     print("Building confusion matrix...")
     preds, labels = collect_predictions(model, test_loader, args.device)
+    metrics_path = RESULTS_DIR / "metrics.json"
+    metrics_path.unlink(missing_ok=True)
     save_confusion_matrix(
         preds, labels, EUROSAT_CLASSES, RESULTS_DIR / "confusion_matrix.png"
     )
@@ -486,15 +561,17 @@ def main() -> None:
             "freeze_backbone": not args.unfreeze_backbone,
             "model": "vit_tiny_patch16_224",
             "dataset": "timm/eurosat-rgb",
+            "device_name": device_name,
         },
     }
 
-    with open(RESULTS_DIR / "metrics.json", "w") as f:
-        json.dump(metrics, f, indent=2)
-
     save_loss_curve(history, RESULTS_DIR / "loss_curve.png")
-
     torch.save(model.state_dict(), RESULTS_DIR / "model.pt")
+
+    pending_metrics = metrics_path.with_suffix(".json.tmp")
+    with pending_metrics.open("w", encoding="utf-8") as file:
+        json.dump(metrics, file, indent=2)
+    pending_metrics.replace(metrics_path)
 
     print("-" * 60)
     print(f"Done. Artifacts saved to {RESULTS_DIR.resolve()}/")

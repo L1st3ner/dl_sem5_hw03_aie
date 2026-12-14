@@ -85,7 +85,16 @@ def train_student_with_distillation(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+    set_seed(seed)
+    teacher.to(device)
+    teacher.eval()
+    teacher.requires_grad_(False)
+    criterion = DistillationLoss(alpha=alpha, temperature=temperature)
+    return _train_student(
+        student, train_loader, val_loader, epochs, lr, device, criterion, teacher,
+    )
 
 
 # ======================================================================
@@ -128,4 +137,63 @@ def train_student_baseline(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError("epochs must be positive")
+    set_seed(seed)
+    return _train_student(
+        student, train_loader, val_loader, epochs, lr, device, nn.CrossEntropyLoss(),
+    )
+
+
+
+def _train_student(
+    student: nn.Module,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    epochs: int,
+    lr: float,
+    device: str,
+    criterion: nn.Module,
+    teacher: nn.Module | None = None,
+) -> dict[str, list[float]]:
+    student.to(device)
+    criterion_eval = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        student.train()
+        running_loss = 0.0
+        samples = 0
+        for images, labels in train_loader:
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+
+            if teacher is None:
+                loss = criterion(student(images), labels)
+            else:
+                with torch.no_grad():
+                    teacher_logits = teacher(images)
+                loss = criterion(student(images), teacher_logits, labels)
+
+            loss.backward()
+            optimizer.step()
+
+            batch_size = labels.size(0)
+            running_loss += loss.item() * batch_size
+            samples += batch_size
+
+        if samples == 0:
+            raise ValueError("The training loader produced no batches")
+        scheduler.step()
+        train_loss = running_loss / samples
+        val_loss, val_acc = evaluate(student, val_loader, criterion_eval, device)
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(f"Epoch {epoch:2d}/{epochs} | train loss {train_loss:.4f} | "
+              f"val loss {val_loss:.4f} | val accuracy {val_acc:.4f}")
+
+    return history
