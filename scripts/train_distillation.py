@@ -37,7 +37,7 @@ from bonus.b2_distillation.train_distill import (
 
 # Provided utilities
 from bonus.b2_distillation._teacher_loader import load_teacher
-from bonus.b2_distillation._train_utils import evaluate
+from bonus.b2_distillation._train_utils import evaluate, set_seed
 
 # Reuse data pipeline from main task 4.2
 from scripts.train_vit import get_dataloaders
@@ -115,7 +115,8 @@ def main() -> int:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
 
-    print(f"Device: {device}")
+    device_name = torch.cuda.get_device_name() if device == "cuda" else "CPU"
+    print(f"Device: {device_name}")
     print(f"Loading teacher from: {args.teacher_ckpt}")
     teacher = load_teacher(args.teacher_ckpt, num_classes=NUM_CLASSES, device=device)
 
@@ -127,6 +128,7 @@ def main() -> int:
     criterion_eval = nn.CrossEntropyLoss()
 
     print(f"\n{'=' * 60}\n  Training student with distillation\n{'=' * 60}")
+    set_seed(args.seed)
     student_distill = build_student_vit(
         num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS
     )
@@ -152,6 +154,7 @@ def main() -> int:
     )
 
     print(f"\n{'=' * 60}\n  Training student baseline (no distillation)\n{'=' * 60}")
+    set_seed(args.seed)
     student_baseline = build_student_vit(
         num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS
     )
@@ -180,6 +183,7 @@ def main() -> int:
             "temperature": args.temperature,
             "num_blocks": NUM_STUDENT_BLOCKS,
             "seed": args.seed,
+            "device_name": device_name,
         },
         "student_num_parameters": n_params,
         "distill": {
@@ -196,11 +200,16 @@ def main() -> int:
         },
     }
 
-    (ARTIFACT_DIR / "metrics_distill.json").write_text(
-        json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    metrics_path = ARTIFACT_DIR / "metrics_distill.json"
+    metrics_path.unlink(missing_ok=True)
     torch.save(student_distill.state_dict(), ARTIFACT_DIR / "student_model.pt")
     _plot_curves(history_distill, history_baseline, ARTIFACT_DIR)
+
+    pending_metrics = metrics_path.with_suffix(".json.tmp")
+    pending_metrics.write_text(
+        json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    pending_metrics.replace(metrics_path)
 
     print(f"\n{'=' * 60}\n  Results\n{'=' * 60}")
     print(f"Distillation test acc: {test_acc_distill:.4f}  (loss {test_loss_distill:.4f})")
