@@ -100,7 +100,23 @@ class DriftDetector:
                 ``window_size`` сэмплов, или для адаптивного порога
                 нужно ``>= 2 * window_size`` сэмплов.
         """
-        pass
+        size = self.window_size
+        if reference.ndim != 2 or len(reference) < size:
+            raise ValueError("Expected a matrix with at least one full window")
+        if self.threshold is None:
+            count = len(reference) // size
+            if count < 2:
+                raise ValueError("Adaptive threshold requires at least two windows")
+            windows = reference[:count * size].split(size)
+            distances = torch.tensor([
+                self._compute_distance(a, b)
+                for i, a in enumerate(windows) for b in windows[i + 1:]
+            ], dtype=torch.float64)
+            threshold = (distances.mean() + 3 * distances.std(unbiased=False)).item()
+        else:
+            threshold = float(self.threshold)
+        self._reference = reference.detach().clone()
+        self._fitted_threshold = threshold
 
     # ------------------------------------------------------------------
     # Задание B1.3b — detect
@@ -136,4 +152,21 @@ class DriftDetector:
             ValueError: Если ``stream`` не 2D или размерности
                 не совпадают с референсом.
         """
-        pass
+        if self._reference is None or self._fitted_threshold is None:
+            raise RuntimeError("Call fit() first")
+        if stream.ndim != 2 or stream.size(1) != self._reference.size(1):
+            raise ValueError("Stream features must match the reference")
+        distances = []
+        first = None
+        for start in range(0, len(stream) - self.window_size + 1, self.step):
+            window = stream[start:start + self.window_size]
+            distance = self._compute_distance(window, self._reference)
+            distances.append(distance)
+            if first is None and distance > self._fitted_threshold:
+                first = start
+        return {
+            "drift_detected": first is not None,
+            "drift_index": first,
+            "distances": distances,
+            "threshold": self._fitted_threshold,
+        }
