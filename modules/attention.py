@@ -11,9 +11,8 @@ from __future__ import annotations
 import math
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
-
+from torch import nn
 
 # ======================================================================
 # Задание 2.1. Scaled Dot-Product Attention
@@ -64,7 +63,14 @@ def scaled_dot_product_attention(
         Используйте отрицательные индексы осей (``-1``, ``-2``) и
         ``torch.matmul`` вместо фиксированных индексов.
     """
-    pass
+    scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(query.size(-1))
+    if mask is not None:
+        # Считаем, что mask не нулевой
+        fill_value = torch.finfo(scores.dtype).min
+        scores = scores.masked_fill(~mask, fill_value)
+    weights = F.softmax(scores, dim=-1)
+    output = torch.matmul(weights, value)
+    return output, weights
 
 
 # ======================================================================
@@ -109,7 +115,19 @@ class MultiHeadAttention(nn.Module):
             d_model: Размерность модели.
             num_heads: Количество голов внимания.
         """
-        pass
+        super().__init__()
+
+        if num_heads < 1 or d_model % num_heads != 0:
+            raise ValueError("d_model must be divisible by num_heads")
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+
+        self.w_q = nn.Linear(d_model, d_model, bias=True)
+        self.w_k = nn.Linear(d_model, d_model, bias=True)
+        self.w_v = nn.Linear(d_model, d_model, bias=True)
+        self.w_o = nn.Linear(d_model, d_model, bias=True)
 
     def forward(
         self,
@@ -156,4 +174,21 @@ class MultiHeadAttention(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len_q, d_model)``.
         """
-        pass
+        q = self.w_q(query)
+        k = self.w_k(key)
+        v = self.w_v(value)
+
+        B, Lq, Lk = q.size(0), q.size(1), k.size(1)
+
+        q = q.view(B, Lq, self.num_heads, self.d_k).transpose(1, 2)
+        k = k.view(B, Lk, self.num_heads, self.d_k).transpose(1, 2)
+        v = v.view(B, Lk, self.num_heads, self.d_k).transpose(1, 2)
+
+        if mask is not None:
+            mask = mask.unsqueeze(1)
+
+        output, _ = scaled_dot_product_attention(q, k, v, mask)
+        output = output.transpose(1, 2).contiguous()
+        output = output.view(B, Lq, self.d_model)
+        output = self.w_o(output)
+        return output

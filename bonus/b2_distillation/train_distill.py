@@ -18,6 +18,7 @@ from torch import nn
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch.utils.data import DataLoader
+from tqdm import tqdm
 
 from bonus.b2_distillation._train_utils import evaluate, set_seed
 from bonus.b2_distillation.distillation_loss import DistillationLoss
@@ -85,7 +86,66 @@ def train_student_with_distillation(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError(f"epochs must be >= 1, got {epochs}")
+
+    set_seed(seed)
+    student = student.to(device)
+    teacher = teacher.to(device)
+    teacher.eval()
+    for param in teacher.parameters():
+        param.requires_grad = False
+
+    criterion_train = DistillationLoss(alpha=alpha, temperature=temperature)
+    criterion_eval = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history: dict[str, list[float]] = {
+        "train_loss": [],
+        "val_loss": [],
+        "val_acc": [],
+    }
+
+    for epoch in range(1, epochs + 1):
+        student.train()
+        running_loss = 0.0
+        total_samples = 0
+
+        for images, labels in tqdm(
+            train_loader, desc=f"Distill {epoch}/{epochs}", leave=False
+        ):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            with torch.no_grad():
+                teacher_logits = teacher(images)
+
+            optimizer.zero_grad()
+            student_logits = student(images)
+            loss = criterion_train(student_logits, teacher_logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            batch_size = images.size(0)
+            running_loss += loss.item() * batch_size
+            total_samples += batch_size
+
+        scheduler.step()
+        train_loss = running_loss / total_samples
+        val_loss, val_acc = evaluate(student, val_loader, criterion_eval, device)
+
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+        print(
+            f"[distill] epoch {epoch}/{epochs} | "
+            f"train_loss={train_loss:.4f} | "
+            f"val_loss={val_loss:.4f} | "
+            f"val_acc={val_acc:.4f}"
+        )
+
+    return history
 
 
 # ======================================================================
@@ -128,4 +188,55 @@ def train_student_baseline(
     Raises:
         ValueError: Если ``epochs < 1``.
     """
-    pass
+    if epochs < 1:
+        raise ValueError(f"epochs must be >= 1, got {epochs}")
+
+    set_seed(seed)
+    student = student.to(device)
+
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(student.parameters(), lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history: dict[str, list[float]] = {
+        "train_loss": [],
+        "val_loss": [],
+        "val_acc": [],
+    }
+
+    for epoch in range(1, epochs + 1):
+        student.train()
+        running_loss = 0.0
+        total_samples = 0
+
+        for images, labels in tqdm(
+            train_loader, desc=f"Baseline {epoch}/{epochs}", leave=False
+        ):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = student(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            batch_size = images.size(0)
+            running_loss += loss.item() * batch_size
+            total_samples += batch_size
+
+        scheduler.step()
+        train_loss = running_loss / total_samples
+        val_loss, val_acc = evaluate(student, val_loader, criterion, device)
+
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+        print(
+            f"[baseline] epoch {epoch}/{epochs} | "
+            f"train_loss={train_loss:.4f} | "
+            f"val_loss={val_loss:.4f} | "
+            f"val_acc={val_acc:.4f}"
+        )
+
+    return history

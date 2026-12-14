@@ -22,9 +22,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import timm
 import torch
-import torch.nn as nn
 from datasets import load_dataset
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
+from torch import nn
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch.utils.data import DataLoader, Dataset
@@ -60,7 +60,7 @@ def _in_notebook() -> bool:
     try:
         from IPython import get_ipython
         return get_ipython().__class__.__name__ in ("ZMQInteractiveShell", "Shell")
-    except Exception:
+    except Exception: # noqa: BLE001
         return False
 
 if _in_notebook():
@@ -127,7 +127,20 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+
+    if freeze_backbone:
+        for name, param in model.named_parameters():
+            if not name.startswith("head."):
+                param.requires_grad = False
+
+    total_params = sum(p.numel() for p in model.parameters())
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    pct = 100.0 * trainable_params / total_params if total_params else 0.0
+    print(f"Total parameters:     {total_params:,}")
+    print(f"Trainable parameters: {trainable_params:,} ({pct:.3f}%)")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +215,37 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    hf_dataset = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+
+    train_ds = HFImageDataset(hf_dataset["train"], transform=train_transform)
+    val_ds = HFImageDataset(hf_dataset["validation"], transform=eval_transform)
+    test_ds = HFImageDataset(hf_dataset["test"], transform=eval_transform)
+
+    pin_memory = torch.cuda.is_available()
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=True,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    test_loader = DataLoader(
+        test_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+    )
+    return train_loader, val_loader, test_loader
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +379,58 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model = model.to(device)
+
+    criterion = nn.CrossEntropyLoss()
+    optimizer = AdamW(
+        [p for p in model.parameters() if p.requires_grad],
+        lr=lr,
+        weight_decay=0.01,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+
+    history: dict[str, list[float]] = {
+        "train_loss": [],
+        "val_loss": [],
+        "val_acc": [],
+    }
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        total_samples = 0
+
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}"):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            batch_size = images.size(0)
+            running_loss += loss.item() * batch_size
+            total_samples += batch_size
+
+        scheduler.step()
+        train_loss = running_loss / total_samples
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+
+        history["train_loss"].append(float(train_loss))
+        history["val_loss"].append(float(val_loss))
+        history["val_acc"].append(float(val_acc))
+
+        print(
+            f"Epoch {epoch}/{epochs} | "
+            f"train_loss={train_loss:.4f} | "
+            f"val_loss={val_loss:.4f} | "
+            f"val_acc={val_acc:.4f}"
+        )
+
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -499,8 +593,8 @@ def main() -> None:
     print("-" * 60)
     print(f"Done. Artifacts saved to {RESULTS_DIR.resolve()}/")
     print(f"  - metrics.json         (test_acc = {test_acc:.4f})")
-    print(f"  - loss_curve.png")
-    print(f"  - confusion_matrix.png")
+    print("  - loss_curve.png")
+    print("  - confusion_matrix.png")
     print(f"  - model.pt             (~{RESULTS_DIR.joinpath('model.pt').stat().st_size / 1e6:.1f} MB)")
 
 
