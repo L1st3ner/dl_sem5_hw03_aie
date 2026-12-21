@@ -64,7 +64,18 @@ def scaled_dot_product_attention(
         Используйте отрицательные индексы осей (``-1``, ``-2``) и
         ``torch.matmul`` вместо фиксированных индексов.
     """
-    pass
+    if query.size(-1) != key.size(-1):
+        raise ValueError("query and key feature dimensions must match")
+    scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(query.size(-1))
+    if mask is not None:
+        mask = mask.to(device=scores.device, dtype=torch.bool)
+        scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
+    weights = torch.softmax(scores, dim=-1)
+    if mask is not None:
+        weights = weights * mask.to(weights.dtype)
+        weights = weights / weights.sum(dim=-1, keepdim=True).clamp_min(torch.finfo(weights.dtype).tiny)
+    output = torch.matmul(weights, value)
+    return output, weights
 
 
 # ======================================================================
@@ -109,7 +120,16 @@ class MultiHeadAttention(nn.Module):
             d_model: Размерность модели.
             num_heads: Количество голов внимания.
         """
-        pass
+        super().__init__()
+        if num_heads < 1 or d_model < 1 or d_model % num_heads != 0:
+            raise ValueError("d_model must be divisible by positive num_heads")
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_k = d_model // num_heads
+        self.w_q = nn.Linear(d_model, d_model, bias=True)
+        self.w_k = nn.Linear(d_model, d_model, bias=True)
+        self.w_v = nn.Linear(d_model, d_model, bias=True)
+        self.w_o = nn.Linear(d_model, d_model, bias=True)
 
     def forward(
         self,
@@ -156,4 +176,13 @@ class MultiHeadAttention(nn.Module):
         Returns:
             Тензор ``(batch_size, seq_len_q, d_model)``.
         """
-        pass
+        batch_size, len_q, _ = query.shape
+        len_k = key.size(1)
+        q = self.w_q(query).view(batch_size, len_q, self.num_heads, self.d_k).transpose(1, 2)
+        k = self.w_k(key).view(batch_size, len_k, self.num_heads, self.d_k).transpose(1, 2)
+        v = self.w_v(value).view(batch_size, len_k, self.num_heads, self.d_k).transpose(1, 2)
+        if mask is not None:
+            mask = mask.unsqueeze(1) if mask.ndim == 3 else mask
+        attn, _ = scaled_dot_product_attention(q, k, v, mask)
+        merged = attn.transpose(1, 2).contiguous().view(batch_size, len_q, self.d_model)
+        return self.w_o(merged)
