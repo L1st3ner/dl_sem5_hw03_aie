@@ -127,7 +127,16 @@ def get_pretrained_vit(num_classes: int, freeze_backbone: bool = True) -> nn.Mod
     Returns:
         Готовая к обучению модель ``nn.Module``.
     """
-    pass
+    model = timm.create_model("vit_tiny_patch16_224", pretrained=True)
+    if freeze_backbone:
+        model.requires_grad_(False)
+    model.head = nn.Linear(model.head.in_features, num_classes)
+
+    total = sum(p.numel() for p in model.parameters())
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Total parameters:     {total:_}")
+    print(f"Trainable parameters: {trainable:_} ({trainable / total:.3%})")
+    return model
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +211,22 @@ def get_dataloaders(
     Returns:
         Кортеж ``(train_loader, val_loader, test_loader)``.
     """
-    pass
+    data = load_dataset("timm/eurosat-rgb")
+    train_transform, eval_transform = _build_transforms(img_size)
+
+    def make_loader(split):
+        training = split == "train"
+        transform = train_transform if training else eval_transform
+        return DataLoader(
+            HFImageDataset(data[split], transform),
+            batch_size=batch_size,
+            shuffle=training,
+            drop_last=training,
+            num_workers=num_workers,
+            pin_memory=torch.cuda.is_available(),
+        )
+
+    return make_loader("train"), make_loader("validation"), make_loader("test")
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +360,35 @@ def train(
                 "val_acc":    [float, ...],
             }
     """
-    pass
+    set_seed(seed)
+    model.to(device)
+    criterion = nn.CrossEntropyLoss()
+    params = [p for p in model.parameters() if p.requires_grad]
+    optimizer = AdamW(params, lr=lr, weight_decay=0.01)
+    scheduler = CosineAnnealingLR(optimizer, T_max=epochs)
+    history = {"train_loss": [], "val_loss": [], "val_acc": []}
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        running_loss = 0.0
+        count = 0
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch}/{epochs}"):
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            optimizer.zero_grad()
+            loss = criterion(model(images), labels)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * len(labels)
+            count += len(labels)
+
+        scheduler.step()
+        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        history["train_loss"].append(running_loss / count)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
+        print(f"Epoch {epoch}: val loss {val_loss:.4f}, accuracy {val_acc:.4f}")
+    return history
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +462,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    set_seed(args.seed)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"Device: {args.device}")
