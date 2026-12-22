@@ -51,7 +51,7 @@ def extract_embeddings(
         ValueError: Если ``pooling`` не из ``{"mean", "cls"}``.
     """
     if pooling not in ("mean", "cls"):
-        raise ValueError(f"Неизвестный способ агрегации: {pooling!r}")
+        raise ValueError(f"pooling must be one of ['cls', 'mean'], got {pooling!r}")
 
     was_training = model.training
     try:

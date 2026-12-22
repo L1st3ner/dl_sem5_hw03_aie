@@ -70,8 +70,6 @@ class TokenEmbeddingPipeline(nn.Module):
         self.max_len = max_len
         self.scale = math.sqrt(d_model)
         self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
-        self.norm = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
-        self.dropout = nn.Dropout(dropout)
 
         if pos_encoding == "sinusoidal":
             encoding = sinusoidal_positional_encoding(max_len, d_model)
@@ -82,11 +80,18 @@ class TokenEmbeddingPipeline(nn.Module):
         else:
             raise ValueError(f"Неизвестный тип позиционного кодирования: {pos_encoding!r}")
 
+        self.norm = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
+        self.dropout = nn.Dropout(dropout)
+
+    @property
+    def token_embedding(self) -> nn.Embedding:
+        return self.embedding
+
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         seq_len = input_ids.size(1)
         if seq_len > self.max_len:
             raise ValueError(f"Длина последовательности {seq_len} превышает max_len")
-        hidden = self.embedding(input_ids) * self.scale
+        hidden = self.token_embedding(input_ids) * self.scale
         if self.learnable_positions is None:
             hidden = hidden + self.position_encoding[:seq_len].to(dtype=hidden.dtype)
         else:
