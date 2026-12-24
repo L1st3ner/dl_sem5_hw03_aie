@@ -52,3 +52,8 @@ $RECYCLE.BIN/
 *.log
 .env
 PAT.txt
+
+# Local data and tool caches
+/data/
+/.ruff_cache/
+/.pytest_cache/

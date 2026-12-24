@@ -1,0 +1,51 @@
+{
+  "teacher_sha256": "6a948852adc06e9616005881b0c68b70327aac3c8ce0737f85e25d704bf9caad",
+  "student_sha256": "fde74c1e3ebd15b189c37013fcfc46a2f950e93840f3406c6b37e058b425cb1e",
+  "device": "NVIDIA GeForce RTX 3060",
+  "torch": "2.14.1+cu130",
+  "precision": "float32",
+  "input_shape": [
+    3,
+    224,
+    224
+  ],
+  "warmup": 10,
+  "repeats": 50,
+  "scope": "Model forward with input tensors on device",
+  "models": {
+    "teacher": {
+      "parameters": 5526346,
+      "latency": [
+        {
+          "batch_size": 1,
+          "median_ms_per_batch": 8.803391933441162,
+          "p90_ms_per_batch": 10.698972606658936,
+          "images_per_second": 110.82442166110215
+        },
+        {
+          "batch_size": 64,
+          "median_ms_per_batch": 42.06131172180176,
+          "p90_ms_per_batch": 42.650930404663086,
+          "images_per_second": 1529.481974033036
+        }
+      ]
+    },
+    "student": {
+      "parameters": 1522570,
+      "latency": [
+        {
+          "batch_size": 1,
+          "median_ms_per_batch": 2.082703948020935,
+          "p90_ms_per_batch": 3.1355712890625003,
+          "images_per_second": 432.7702191589924
+        },
+        {
+          "batch_size": 64,
+          "median_ms_per_batch": 11.016255855560303,
+          "p90_ms_per_batch": 11.520512199401855,
+          "images_per_second": 5803.886428049932
+        }
+      ]
+    }
+  }
+}
