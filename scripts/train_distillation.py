@@ -20,6 +20,8 @@
 from __future__ import annotations
 
 import argparse
+import copy
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -28,6 +30,10 @@ import matplotlib.pyplot as plt
 import torch
 from torch import nn
 
+# Provided utilities
+from bonus.b2_distillation._teacher_loader import load_teacher
+from bonus.b2_distillation._train_utils import evaluate, set_seed
+
 # Student-written code
 from bonus.b2_distillation.student_vit import build_student_vit
 from bonus.b2_distillation.train_distill import (
@@ -35,13 +41,8 @@ from bonus.b2_distillation.train_distill import (
     train_student_with_distillation,
 )
 
-# Provided utilities
-from bonus.b2_distillation._teacher_loader import load_teacher
-from bonus.b2_distillation._train_utils import evaluate
-
 # Reuse data pipeline from main task 4.2
 from scripts.train_vit import get_dataloaders
-
 
 NUM_CLASSES = 10
 NUM_STUDENT_BLOCKS = 3
@@ -127,9 +128,9 @@ def main() -> int:
     criterion_eval = nn.CrossEntropyLoss()
 
     print(f"\n{'=' * 60}\n  Training student with distillation\n{'=' * 60}")
-    student_distill = build_student_vit(
-        num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS
-    )
+    set_seed(args.seed)
+    student_distill = build_student_vit(num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS)
+    initial_state = copy.deepcopy(student_distill.state_dict())
     n_params = sum(p.numel() for p in student_distill.parameters())
     print(f"Student parameters: {n_params:,}")
 
@@ -152,9 +153,8 @@ def main() -> int:
     )
 
     print(f"\n{'=' * 60}\n  Training student baseline (no distillation)\n{'=' * 60}")
-    student_baseline = build_student_vit(
-        num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS
-    )
+    student_baseline = build_student_vit(num_classes=NUM_CLASSES, num_blocks=NUM_STUDENT_BLOCKS)
+    student_baseline.load_state_dict(initial_state)
 
     t0 = time.time()
     history_baseline = train_student_baseline(
@@ -180,6 +180,8 @@ def main() -> int:
             "temperature": args.temperature,
             "num_blocks": NUM_STUDENT_BLOCKS,
             "seed": args.seed,
+            "same_initial_state": True,
+            "teacher_sha256": hashlib.sha256(Path(args.teacher_ckpt).read_bytes()).hexdigest(),
         },
         "student_num_parameters": n_params,
         "distill": {

@@ -1,12 +1,3 @@
-"""Раздел 1b. Эмбеддинги: позиционное кодирование, collate, pipeline.
-
-Функции и классы:
-    sinusoidal_positional_encoding — фиксированное PE (задание 1.3a).
-    LearnablePositionalEmbedding   — обучаемое PE (задание 1.3b).
-    collate_fn                     — сборка батча с паддингом (задание 1.4).
-    TokenEmbeddingPipeline         — входной блок Transformer (задание 1.5).
-"""
-
 from __future__ import annotations
 
 import math
@@ -15,133 +6,59 @@ import torch
 import torch.nn as nn
 
 
-# ======================================================================
-# Задание 1.3a. Синусоидальное позиционное кодирование
-# ======================================================================
+def sinusoidal_positional_encoding(max_len: int, d_model: int) -> torch.Tensor:
+    if max_len < 1 or d_model < 1:
+        raise ValueError("max_len and d_model must be positive")
 
-def sinusoidal_positional_encoding(
-    max_len: int,
-    d_model: int,
-) -> torch.Tensor:
-    """Вычисляет синусоидальное позиционное кодирование.
+    positions = torch.arange(max_len, dtype=torch.float32).unsqueeze(1)
+    frequencies = torch.exp(
+        torch.arange(0, d_model, 2, dtype=torch.float32) * (-math.log(10000.0) / d_model)
+    )
+    angles = positions * frequencies
+    encoding = torch.zeros(max_len, d_model, dtype=torch.float32)
+    encoding[:, 0::2] = torch.sin(angles)
+    encoding[:, 1::2] = torch.cos(angles[:, : d_model // 2])
 
-    Формулы:
-        PE(p, 2k)     = sin(p / 10000^(2k / d_model))
-        PE(p, 2k + 1) = cos(p / 10000^(2k / d_model))
+    return encoding
 
-    где *p* — позиция (0, 1, …, max_len − 1), *k* — индекс измерения.
-
-    **Важно:** вычисление должно быть полностью векторизовано средствами
-    ``torch``. Циклы по позициям или координатам запрещены.
-
-    Args:
-        max_len: Максимальная длина последовательности.
-        d_model: Размерность эмбеддинга.
-
-    Returns:
-        Тензор формы ``(max_len, d_model)`` с ``dtype=torch.float32``.
-
-    Raises:
-        ValueError: Если ``max_len < 1`` или ``d_model < 1``.
-    """
-    pass
-
-
-# ======================================================================
-# Задание 1.3b. Обучаемое позиционное кодирование
-# ======================================================================
 
 class LearnablePositionalEmbedding(nn.Module):
-    """Обучаемое позиционное кодирование.
-
-    Хранит матрицу эмбеддингов позиций ``(max_len, d_model)`` как
-    обучаемый параметр (``nn.Parameter`` или ``nn.Embedding``).
-    В ``forward`` прибавляет позиционные эмбеддинги для позиций
-    0, 1, …, seq_len − 1 к входному тензору.
-
-    Args:
-        max_len: Максимальная длина последовательности.
-        d_model: Размерность эмбеддинга.
-
-    Raises:
-        ValueError: Если ``max_len < 1`` или ``d_model < 1``.
-    """
-
     def __init__(self, max_len: int, d_model: int) -> None:
-        """Инициализирует обучаемую матрицу позиционных эмбеддингов.
+        super().__init__()
 
-        Не забудьте вызвать ``super().__init__()``.
+        if max_len < 1 or d_model < 1:
+            raise ValueError("max_len and d_model must be positive")
 
-        Args:
-            max_len: Максимальная длина последовательности.
-            d_model: Размерность эмбеддинга.
-        """
-        pass
+        self.max_len = max_len
+        self.embedding = nn.Embedding(max_len, d_model)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Прибавляет позиционные эмбеддинги к входному тензору.
+        seq_len = x.size(1)
+        if seq_len > self.max_len:
+            raise ValueError(f"Sequence length {seq_len} exceeds max_len={self.max_len}")
 
-        Args:
-            x: Тензор формы ``(batch_size, seq_len, d_model)``.
+        positions = torch.arange(seq_len, device=x.device)
 
-        Returns:
-            Тензор той же формы — ``x + positional_embeddings``.
-
-        Raises:
-            ValueError: Если ``seq_len > max_len``.
-        """
-        pass
+        return x + self.embedding(positions).unsqueeze(0)
 
 
-# ======================================================================
-# Задание 1.4. Collate-функция
-# ======================================================================
+def collate_fn(sequences: list[list[int]], pad_id: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+    if not sequences:
+        raise ValueError("sequences must not be empty")
 
-def collate_fn(
-    sequences: list[list[int]],
-    pad_id: int = 0,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Собирает батч из последовательностей разной длины с паддингом.
+    lengths = torch.tensor([len(sequence) for sequence in sequences])
+    max_len = int(lengths.max())
+    input_ids = torch.full((len(sequences), max_len), pad_id, dtype=torch.long)
 
-    Все последовательности паддятся до длины наибольшей в батче.
-    Паддинг заполняется значением ``pad_id``.
+    for index, sequence in enumerate(sequences):
+        input_ids[index, : len(sequence)] = torch.tensor(sequence, dtype=torch.long)
 
-    Args:
-        sequences: Список последовательностей (списков целых чисел)
-            разной длины.
-        pad_id: Идентификатор паддинг-токена (по умолчанию 0).
+    attention_mask = torch.arange(max_len).unsqueeze(0) < lengths.unsqueeze(1)
 
-    Returns:
-        Кортеж ``(input_ids, attention_mask)``:
-            - ``input_ids``: ``(batch_size, max_len)``, ``dtype=torch.long``.
-            - ``attention_mask``: ``(batch_size, max_len)``, ``dtype=torch.bool``.
-              ``True`` для реальных токенов, ``False`` для паддинга.
+    return input_ids, attention_mask
 
-    Raises:
-        ValueError: Если ``sequences`` пуст.
-    """
-    pass
-
-
-# ======================================================================
-# Задание 1.5. Входной эмбеддинг-пайплайн
-# ======================================================================
 
 class TokenEmbeddingPipeline(nn.Module):
-    """Входной блок Transformer encoder.
-
-    Объединяет в ``forward`` следующие шаги:
-        1. Token-эмбеддинг (``nn.Embedding`` с ``padding_idx``).
-        2. Масштабирование на ``sqrt(d_model)`` (стандарт из
-           *Attention Is All You Need*).
-        3. Позиционное кодирование (синусоидальное или обучаемое).
-        4. Layer Normalization (опционально).
-        5. Dropout.
-
-    Атрибуты класса:
-        _VALID_PE_TYPES: Допустимые значения ``pos_encoding``.
-    """
-
     _VALID_PE_TYPES = ("sinusoidal", "learnable")
 
     def __init__(
@@ -154,54 +71,39 @@ class TokenEmbeddingPipeline(nn.Module):
         layer_norm: bool = True,
         pad_idx: int = 0,
     ) -> None:
-        """Инициализирует все компоненты пайплайна.
+        super().__init__()
 
-        Подсказки:
-            - Token-эмбеддинг:
-              ``nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)``.
-            - Синусоидальное PE: вычислите через
-              ``sinusoidal_positional_encoding`` и зарегистрируйте как
-              буфер (``register_buffer``, ``persistent=False``) —
-              он не обучается, но перемещается с ``.to(device)``.
-            - Обучаемое PE: создайте экземпляр
-              ``LearnablePositionalEmbedding(max_len, d_model)``.
-            - LayerNorm: ``nn.LayerNorm(d_model)`` при ``layer_norm=True``,
-              иначе ``nn.Identity()``.
-            - Dropout: ``nn.Dropout(p=dropout)``.
+        if pos_encoding not in self._VALID_PE_TYPES:
+            raise ValueError(f"Unknown pos_encoding: {pos_encoding}")
+        if max_len < 1 or d_model < 1:
+            raise ValueError("max_len and d_model must be positive")
 
-        Args:
-            vocab_size: Размер словаря.
-            d_model: Размерность эмбеддинга.
-            max_len: Максимальная длина последовательности.
-            pos_encoding: ``"sinusoidal"`` или ``"learnable"``.
-            dropout: Вероятность dropout.
-            layer_norm: Применять ли LayerNorm после сложения эмбеддингов.
-            pad_idx: Индекс паддинг-токена.
+        self.d_model = d_model
+        self.max_len = max_len
+        self.pos_encoding = pos_encoding
+        self.token_embedding = nn.Embedding(vocab_size, d_model, padding_idx=pad_idx)
+        self.norm = nn.LayerNorm(d_model) if layer_norm else nn.Identity()
+        self.dropout = nn.Dropout(dropout)
 
-        Raises:
-            ValueError: Если ``pos_encoding`` не входит в
-                ``_VALID_PE_TYPES``.
-        """
-        pass
+        if pos_encoding == "sinusoidal":
+            self.register_buffer(
+                "positional_encoding",
+                sinusoidal_positional_encoding(max_len, d_model),
+                persistent=False,
+            )
+        else:
+            self.positional_embedding = LearnablePositionalEmbedding(max_len, d_model)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Пропускает входные идентификаторы через эмбеддинг-пайплайн.
+        seq_len = input_ids.size(1)
+        if seq_len > self.max_len:
+            raise ValueError(f"Sequence length {seq_len} exceeds max_len={self.max_len}")
 
-        Порядок операций:
-            1. Token-эмбеддинг → умножить на ``sqrt(d_model)``.
-            2. Прибавить позиционное кодирование (срез до ``seq_len``
-               для синусоидального; вызов ``LearnablePositionalEmbedding``
-               для обучаемого).
-            3. LayerNorm (если включён).
-            4. Dropout.
+        x = self.token_embedding(input_ids) * math.sqrt(self.d_model)
 
-        Args:
-            input_ids: Тензор ``(batch_size, seq_len)``, ``torch.long``.
+        if self.pos_encoding == "sinusoidal":
+            x = x + self.positional_encoding[:seq_len].to(dtype=x.dtype)
+        else:
+            x = self.positional_embedding(x)
 
-        Returns:
-            Тензор ``(batch_size, seq_len, d_model)``.
-
-        Raises:
-            ValueError: Если ``seq_len > max_len``.
-        """
-        pass
+        return self.dropout(self.norm(x))

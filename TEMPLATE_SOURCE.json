@@ -1,0 +1,30 @@
+{
+  "repository": "https://github.com/L1st3ner/dl_sem5_hw03_aie",
+  "commit": "6980984d29c042d187c03c6ae578251653f34b4c",
+  "files": [
+    "README.md",
+    "docs/homework.md",
+    "docs/bonus/README.md",
+    "modules/__init__.py",
+    "modules/tokenization.py",
+    "modules/embeddings.py",
+    "modules/attention.py",
+    "modules/transformer.py",
+    "modules/vit.py",
+    "scripts/__init__.py",
+    "scripts/train_vit.py",
+    "requirements-gpu.txt",
+    "requirements-cpu.txt",
+    "student.json",
+    ".gitignore",
+    "docs/bonus/b2_distillation.md",
+    "bonus/__init__.py",
+    "bonus/b2_distillation/__init__.py",
+    "bonus/b2_distillation/_teacher_loader.py",
+    "bonus/b2_distillation/_train_utils.py",
+    "bonus/b2_distillation/distillation_loss.py",
+    "bonus/b2_distillation/student_vit.py",
+    "bonus/b2_distillation/train_distill.py",
+    "scripts/train_distillation.py"
+  ]
+}
