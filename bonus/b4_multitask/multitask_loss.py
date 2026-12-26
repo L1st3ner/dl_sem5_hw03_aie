@@ -66,4 +66,6 @@ class MultiTaskLoss(nn.Module):
               иначе broadcast ``(B, 1)`` vs ``(B,)`` даст матрицу ``(B, B)``.
             - Итог: ``alpha * ce + (1 - alpha) * mse``.
         """
-        pass
+        ce = F.cross_entropy(cls_logits, cls_target)
+        mse = F.mse_loss(reg_pred.squeeze(-1), reg_target)
+        return self.alpha * ce + (1.0 - self.alpha) * mse
