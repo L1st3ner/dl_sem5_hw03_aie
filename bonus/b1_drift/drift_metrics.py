@@ -16,6 +16,14 @@ import torch
 import torch.nn.functional as F
 
 
+
+def _validate_samples(x: torch.Tensor, y: torch.Tensor) -> None:
+    if x.ndim != 2 or y.ndim != 2 or x.size(1) != y.size(1):
+        raise ValueError("Expected two 2D samples with the same feature dimension")
+    if x.size(0) == 0 or y.size(0) == 0:
+        raise ValueError("Samples must be nonempty")
+
+
 # ======================================================================
 # Вспомогательные функции (НЕ ИЗМЕНЯТЬ)
 # ======================================================================
@@ -75,7 +83,18 @@ def mmd_rbf(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    _validate_samples(X, Y)
+    if gamma is None:
+        combined = torch.cat((X, Y), dim=0)
+        distances = _pairwise_squared_distances(combined, combined)
+        rows, columns = torch.triu_indices(combined.size(0), combined.size(0), 1, device=X.device)
+        median = distances[rows, columns].median()
+        gamma = 1.0 / (2.0 * median) if median > 0 else 1.0
+
+    within_x = torch.exp(-gamma * _pairwise_squared_distances(X, X)).mean()
+    between = torch.exp(-gamma * _pairwise_squared_distances(X, Y)).mean()
+    within_y = torch.exp(-gamma * _pairwise_squared_distances(Y, Y)).mean()
+    return (within_x - 2.0 * between + within_y).clamp_min(0.0)
 
 
 # ======================================================================
@@ -103,7 +122,9 @@ def cosine_centroid_distance(X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
         ValueError: Если X или Y не 2D, размерности не совпадают,
             или выборка пуста.
     """
-    pass
+    _validate_samples(X, Y)
+    similarity = F.cosine_similarity(X.mean(dim=0), Y.mean(dim=0), dim=0, eps=1e-12)
+    return 1.0 - similarity.clamp(-1.0, 1.0)
 
 
 # ======================================================================
@@ -146,7 +167,23 @@ def sliced_wasserstein_distance(
         ValueError: Если X или Y не 2D, размерности не совпадают,
             выборка пуста или ``n_projections < 1``.
     """
-    pass
+    _validate_samples(X, Y)
+    if n_projections < 1:
+        raise ValueError("n_projections must be positive")
+    generator = None
+    if seed is not None:
+        generator = torch.Generator(device=X.device).manual_seed(int(seed))
+    directions = torch.randn(
+        n_projections, X.size(1), generator=generator, device=X.device, dtype=X.dtype
+    )
+    directions = directions / directions.norm(dim=1, keepdim=True).clamp_min(1e-12)
+    projected_x = (X @ directions.T).sort(dim=0).values
+    projected_y = (Y @ directions.T).sort(dim=0).values
+    if X.size(0) != Y.size(0):
+        grid = torch.linspace(0.0, 1.0, max(X.size(0), Y.size(0)), device=X.device, dtype=X.dtype)
+        projected_x = _quantile_resample(projected_x, grid)
+        projected_y = _quantile_resample(projected_y, grid)
+    return (projected_x - projected_y).abs().mean()
 
 
 def _quantile_resample(
